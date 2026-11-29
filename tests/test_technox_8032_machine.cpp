@@ -257,7 +257,9 @@ int main(int argc, char** argv) {
     assert(machine.readInternal(0xa0) == 0xee);
     assert(machine.readPortLatch(0xa0) == 0x12);
 
-    // ACIA register map, receive data and its INT1 request.
+    // ACIA register map, receive data and its INT1 request. P3.3 is released
+    // by the 8032 output latch; the ACIA then pulls the physical pin low.
+    machine.writeInternal(0xb0u, 0xffu);
     machine.writeExternal(0xa000, 0x96); // divide-by-64, 8N1, receive interrupt enabled
     machine.injectAciaReceiveByte(0x6c);
     assert((machine.readInternal(0xb0) & 0x08u) == 0); // P3.3 INT1 pin is active-low
