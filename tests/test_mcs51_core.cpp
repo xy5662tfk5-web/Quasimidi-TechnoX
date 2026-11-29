@@ -502,6 +502,33 @@ int main() {
     assert(interruptCpu.registers().pc == 0x1234);
     assert(interruptCpu.registers().sp == 0x07);
 
+    // Level-triggered INT1 is pending while the live P3.3 pin is low;
+    // it does not require the edge-mode IE1 latch to be set. It re-enters
+    // after RETI until the peripheral releases the active-low line.
+    TestBus levelInterruptBus;
+    levelInterruptBus.internal[0xa8] = 0x84; // EA + EX1
+    levelInterruptBus.internal[0x88] = 0x00; // IT1=0: level-triggered, IE1=0
+    levelInterruptBus.internal[0xb0] = 0xf7; // P3.3 low: active INT1
+    levelInterruptBus.code[0x0013] = 0x32; // RETI
+    levelInterruptBus.code[0x5678] = 0x00; // NOP after the interrupted instruction
+    MCS51Core levelInterruptCpu;
+    levelInterruptCpu.registersForTesting().pc = 0x5678;
+    assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
+    assert(levelInterruptCpu.registers().pc == 0x0013);
+    assert(levelInterruptCpu.interruptDepthForTesting() == 1u);
+    assert((levelInterruptBus.internal[0x88] & 0x08u) == 0u);
+    assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
+    assert(levelInterruptCpu.registers().pc == 0x5678);
+    assert(levelInterruptCpu.interruptDepthForTesting() == 0u);
+    // The level remains asserted, so INT1 is immediately serviced again.
+    assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
+    assert(levelInterruptCpu.registers().pc == 0x0013);
+    levelInterruptBus.internal[0xb0] = 0xff; // peripheral releases INT1 high
+    assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
+    assert(levelInterruptCpu.registers().pc == 0x5678);
+    assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
+    assert(levelInterruptCpu.registers().pc == 0x5679);
+
     // A high-priority timer interrupt may pre-empt a low-priority external ISR.
     TestBus nestedInterruptBus;
     nestedInterruptBus.internal[0xa8] = 0x86; // EA + EX1 + ET0
