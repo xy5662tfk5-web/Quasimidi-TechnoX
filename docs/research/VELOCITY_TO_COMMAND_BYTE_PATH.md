@@ -71,10 +71,38 @@ Each Note On still emitted 549 four-byte SoundHost transactions. The result prov
 
 **Interpretation limit:** this is not evidence that the Part velocity-curve setting is ignored. The TechnoX manual describes per-Part velocity curves as a way to create crossfades between Performance layers, so the effect may be applied downstream by the unidentified sound processor rather than by the IC4 command fields measured here. The manual lists the Part field at offset `0x11`, range `0..14` (pages 37–38): https://www.deepsonic.ch/deep/docs_manuals/quasimidi_technox_manual.pdf
 
-## Global Master Velocity Curve: confirmed manual map, firmware application still open
+## Global Master Velocity Curve: SysEx and voice-command effect confirmed
 
-The owner’s manual documents a separate System parameter at address `00 00 0B`, range `0..7`, for the Master Velocity Curve. It lists these modes: `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, `Fix`. It describes `Lin` as unchanged input velocity and `Fix` as identical velocity for every note. Sources: page 28 and the System Address Offset table on page 36 of https://www.bn1studio.co.uk/wp-content/uploads/2022/05/quasimidi-technox-manual-478196.pdf
+The owner’s manual documents a separate System parameter at address `00 00 0B`, range `0..7`, for the Master Velocity Curve. It lists the modes `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, and `Fix`. The manual describes `Lin` as unchanged input velocity and `Fix` as identical velocity for every note. Sources: page 28 and the System Address Offset table on page 36 of https://www.bn1studio.co.uk/wp-content/uploads/2022/05/quasimidi-technox_manual.pdf
 
-An initial automated attempt sent the documented 10-byte System parameter dump frame `F0 3F dv 22 44 00 00 0B value F7`, then tried to measure the subsequent Note On. In the present test fixture, the firmware did not reach the expected Note On dispatcher after this System write (no `0x57A8` or SoundHost packet increment). The same happened when the first test value was changed from 0 to 1. This is a test-path limitation, not a measured velocity curve and not evidence that the physical instrument ignores the command. The unstable probe was removed from the mandatory regression suite so it cannot block the known-good firmware/build tests.
+The test now performs a real ACIA SysEx round-trip through IC4 firmware v1.05:
 
-Next step for the global curve is to resolve the System SysEx state/return path or set the menu value through the original panel-event path, then capture the firmware/DSP boundary for several incoming velocities. Do not add guessed exponential tables or assert the Raven's fixed value for TechnoX; the TechnoX manual itself does not publish numeric transfer tables.
+- System request: `F0 3F 00 22 52 00 00 0B 00 01 F7`.
+- Factory readback: raw `0` (`Lin`).
+- System write: `F0 3F 00 22 44 00 00 0B 07 F7`.
+- Readback after writing raw `7`: `Fix`.
+- It then writes the original factory value back and confirms readback `0`.
+
+All incoming bytes were accepted by the emulated MC6850 ACIA with zero overrun, zero mode rejections and no pending scheduled bytes.
+
+### Differential Note On result
+
+A controlled real-firmware test holds Part 1, program, pitch 64 and routing constant, releases the key between notes, and changes only MIDI velocity from 100 to 50. Each Note On emits 549 four-byte SoundHost transactions. The first five per-note command packets are:
+
+| Packet | Master `Lin`, velocity 100 | Master `Lin`, velocity 50 | Master `Fix`, velocity 100 | Master `Fix`, velocity 50 |
+|---:|---|---|---|---|
+| 1 | `00 A9 E4 01` | `00 A9 E4 01` | `00 A9 E4 01` | `00 A9 E4 01` |
+| 2 | `02 01 00 00` | `02 01 00 00` | `02 01 00 00` | `02 01 00 00` |
+| 3 | `05 FB D0 03` | `05 FB D0 03` | `05 FB D0 03` | `05 FB D0 03` |
+| 4 | `0A 00 78 00` | `0A 00 98 02` | `0A 00 F8 00` | `0A 00 F8 00` |
+| 5 | `0F 00 00 00` | `0F 00 00 00` | `0F 00 00 00` | `0F 00 00 00` |
+
+Only packet 4 differs between velocity 100 and 50 in `Lin`. Under `Fix`, all five packets are identical for both input velocities; packet 4 is `0A 00 F8 00` in both cases. This confirms that the global Master Velocity Curve changes the velocity-dependent command prepared by IC4 before it reaches the external sound-host path.
+
+The protocol/meaning of the external device bytes remains unresolved. Therefore packet 4 is documented as a **velocity-dependent command**, not as a proven amplitude or envelope value. This result also does not decode the other six Master Velocity Curve transfer tables (`Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`).
+
+Regression and Intel AU/VST3/Standalone validation passed in [CI #1910](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46300822446), commit `ec7a3113139c7408b39d6161f25e8fc2b769ff5d`. The same assertions are being promoted into the mandatory test in the next code revision.
+
+### Next exact-data task
+
+Sweep all eight documented Master Velocity Curve modes against a fixed set of MIDI velocity anchors and record the corresponding packet-4 bytes. Keep Part Velocity Curve constant during that sweep. Do not infer intermediate values from the curve names or fabricate exponential tables; derive the actual mapping from firmware observations.
