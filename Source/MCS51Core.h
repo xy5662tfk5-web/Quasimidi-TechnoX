@@ -97,6 +97,12 @@ public:
         return readInternal(portAddress);
     }
 
+    // Read the electrical pin levels for port-based peripherals such as
+    // INT0/INT1. This is separate from the output latch used by RMW opcodes.
+    virtual std::uint8_t readPortPins(std::uint8_t portAddress) const noexcept {
+        return readInternal(portAddress);
+    }
+
     // External data space is separately mapped; IC4 XDATA hardware semantics
     // must be supplied by a device model, not guessed by the CPU core.
     virtual std::uint8_t readExternal(std::uint16_t address) noexcept = 0;
@@ -607,7 +613,19 @@ private:
                 if (((interruptPriority & source.priorityMask) != 0) != (priority != 0))
                     continue;
                 const auto flags = bus.readInternal(source.flagAddress);
-                if ((flags & source.flagMask) == 0)
+                bool pending = (flags & source.flagMask) != 0;
+                if (source.clearMode == 2u) {
+                    // INT0/INT1 are active-low pins. In edge-triggered mode
+                    // TCON.IE0/IE1 records the falling edge; in level mode
+                    // the live pin level itself is the pending condition.
+                    const bool int0 = source.vectorLow == 0x03u;
+                    const auto triggerModeMask = int0 ? 0x01u : 0x04u;
+                    const auto portPinMask = int0 ? 0x04u : 0x08u;
+                    const bool edgeTriggered = (tcon & triggerModeMask) != 0;
+                    if (!edgeTriggered)
+                        pending = (bus.readPortPins(0xb0u) & portPinMask) == 0;
+                }
+                if (!pending)
                     continue;
 
                 push(bus, static_cast<std::uint8_t>(registers_.pc & 0xffu));
