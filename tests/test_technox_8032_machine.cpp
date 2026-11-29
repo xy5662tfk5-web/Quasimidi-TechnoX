@@ -4377,8 +4377,10 @@ int main(int argc, char** argv) {
             std::uint8_t helperOutput = 0;
             std::array<std::array<std::uint8_t, 4>, 5> packets{};
         };
+        // Start with a non-default value so the first probe necessarily
+        // exercises a real System-parameter change rather than a no-op write.
         constexpr std::array<std::uint8_t, 8> masterVelocityCurveValues{{
-            0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u
+            1u, 2u, 3u, 4u, 5u, 6u, 7u, 0u
         }};
         std::array<MasterVelocityCurveProbe, masterVelocityCurveValues.size()>
             masterVelocityCurveResults{};
@@ -4442,7 +4444,7 @@ int main(int argc, char** argv) {
 
         // Linear mode (raw 0) must reproduce the previously captured
         // velocity-50 baseline for the same Part/program/note.
-        assert(masterVelocityCurveResults[0].packets[3] ==
+        assert(masterVelocityCurveResults[7].packets[3] ==
                firmwareMachine.soundCommandPacketAt(lowerVelocityPacketStart + 3u).bytes);
 
         // Fix mode (raw 7 per the owner’s manual) should remove dependence on
@@ -4474,8 +4476,8 @@ int main(int argc, char** argv) {
         }
         assert(foundFixHighVelocityHelper);
         const auto fixLowVelocityHelperOutput =
-            masterVelocityCurveResults[7].helperOutput;
-        const auto fixLowVelocityPacket = masterVelocityCurveResults[7].packets[3];
+            masterVelocityCurveResults[6].helperOutput;
+        const auto fixLowVelocityPacket = masterVelocityCurveResults[6].packets[3];
         const auto fixHighVelocityPacket =
             firmwareMachine.soundCommandPacketAt(fixHighVelocityPacketStart + 3u).bytes;
         assert(fixHighVelocityHelperOutput == fixLowVelocityHelperOutput);
