@@ -7579,10 +7579,28 @@ int main(int argc, char** argv) {
             const auto fixLow = captureMasterVelocityNote(
                 "Master Fix / Note 64 velocity 50", 50u);
 
-            // Compare the observed command prefix by packet position. The
-            // trace remains diagnostic until the receiving DSP protocol is
-            // identified; it is not labelled as an amplitude measurement.
+            // Pin the firmware-observed Master Velocity Curve response.
+            // Lin passes the two input velocities through to distinct values
+            // in packet 4; Fix normalizes both inputs to the same command.
+            // Other four per-note command packets remain byte-identical.
+            constexpr std::array<std::uint8_t, 4> expectedLinVelocity100{{
+                0x0au, 0x00u, 0x78u, 0x00u
+            }};
+            constexpr std::array<std::uint8_t, 4> expectedLinVelocity50{{
+                0x0au, 0x00u, 0x98u, 0x02u
+            }};
+            constexpr std::array<std::uint8_t, 4> expectedFixVelocity{{
+                0x0au, 0x00u, 0xf8u, 0x00u
+            }};
+            assert(linHigh.packetPrefix[3] == expectedLinVelocity100);
+            assert(linLow.packetPrefix[3] == expectedLinVelocity50);
+            assert(fixHigh.packetPrefix[3] == expectedFixVelocity);
+            assert(fixLow.packetPrefix[3] == expectedFixVelocity);
             for (std::size_t packet = 0; packet < linHigh.packetPrefix.size(); ++packet) {
+                if (packet != 3u) {
+                    assert(linHigh.packetPrefix[packet] == linLow.packetPrefix[packet]);
+                    assert(fixHigh.packetPrefix[packet] == fixLow.packetPrefix[packet]);
+                }
                 const bool linDifferent = linHigh.packetPrefix[packet] !=
                     linLow.packetPrefix[packet];
                 const bool fixDifferent = fixHigh.packetPrefix[packet] !=
