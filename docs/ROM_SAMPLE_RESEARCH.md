@@ -54,9 +54,11 @@ The IC4 lookup at `0xADDD` is read from the descrambled program ROM. All 256 ent
 
 This establishes how one startup resource block is copied into paged XDATA. The destination device, payload format, and relationship to the advertised waveform memory remain unknown.
 
-## 5. The 64 MB specification discrepancy
+## 5. The 6 MB / 64 MB specification discrepancy
 
-Some secondary TechnoX specification pages describe a 64 MB ROM sample bank. The MAME dump inventory currently exposes only a 128 KiB IC51 image as the samples region. These statements are not reconciled by the available evidence. The IC51 dump must not be treated as a complete 64 MB waveform library.
+Two contemporary product-era sources identify an approximately 6 MB sample store: the January 1995 *Sound On Sound* announcement calls it a “6Mb sample ROM”, and the April 1995 *The Mix* review reports six-megabyte sample memory. Later secondary TechnoX specification pages describe a 64 MB ROM sample bank. The public MAME dump inventory currently exposes only the 128 KiB IC51 resource image as the samples region, not the advertised full waveform bank. The contemporary 6 MB statements are better supported than the later 64 MB database entries, but neither resolves the actual fitted chip capacity, chip count, address lanes or precise binary dump length. Do not treat the IC51 dump as a complete 6 MB or 64 MB waveform library.
+
+Sources: [Sound On Sound, January 1995](https://www.worldradiohistory.com/Archive-All-Audio/Sound-on-Sound-UK/1995/Sound-on-Sound-1995-01.pdf), [The Mix, April 1995](https://www.muzines.co.uk/articles/revolt-into-style/12193?theme=2), [Vintage Synth Explorer](https://www.vintagesynth.com/quasimidi/technox).
 
 Reference: https://www.vintagesynth.com/quasimidi/technox
 
