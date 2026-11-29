@@ -502,9 +502,8 @@ int main() {
     assert(interruptCpu.registers().pc == 0x1234);
     assert(interruptCpu.registers().sp == 0x07);
 
-    // Level-triggered INT1 is pending while the live P3.3 pin is low;
-    // it does not require the edge-mode IE1 latch to be set. It re-enters
-    // after RETI until the peripheral releases the active-low line.
+    // Level-triggered INT1 makes TCON.IE1 follow the live P3.3 request.
+    // IE1 remains set across RETI while the active-low source stays asserted.
     TestBus levelInterruptBus;
     levelInterruptBus.internal[0xa8] = 0x84; // EA + EX1
     levelInterruptBus.internal[0x88] = 0x00; // IT1=0: level-triggered, IE1=0
@@ -516,7 +515,7 @@ int main() {
     assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
     assert(levelInterruptCpu.registers().pc == 0x0013);
     assert(levelInterruptCpu.interruptDepthForTesting() == 1u);
-    assert((levelInterruptBus.internal[0x88] & 0x08u) == 0u);
+    assert((levelInterruptBus.internal[0x88] & 0x08u) != 0u); // IE1 follows low-level source
     assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
     assert(levelInterruptCpu.registers().pc == 0x5678);
     assert(levelInterruptCpu.interruptDepthForTesting() == 0u);
@@ -526,6 +525,7 @@ int main() {
     levelInterruptBus.internal[0xb0] = 0xff; // peripheral releases INT1 high
     assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
     assert(levelInterruptCpu.registers().pc == 0x5678);
+    assert((levelInterruptBus.internal[0x88] & 0x08u) == 0u); // IE1 follows released line
     assert(levelInterruptCpu.step(levelInterruptBus) == MCS51StepResult::executed);
     assert(levelInterruptCpu.registers().pc == 0x5679);
 
