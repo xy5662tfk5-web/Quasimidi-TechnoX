@@ -5,6 +5,7 @@
 #include "BinaryData.h"
 
 #include <cmath>
+#include <limits>
 
 namespace {
 constexpr int kStateMagicV1 = 0x54584E50; // TXNP
@@ -177,6 +178,17 @@ bool QuasimidiTechnoXAudioProcessor::loadWaveformMemoryFile(const juce::File& fi
     if (!candidateView.attach(mappedBytes, mappedSize))
         return false;
 
+    // New builder manifests bind a map to the exact waveform byte image.
+    // Preserve legacy maps without a fingerprint, but never accept a mismatched
+    // image when a fingerprint is present.
+    if (sampleMapHasWaveformIntegrityMetadata) {
+        if (mappedSize != sampleMapExpectedWaveformByteCount)
+            return false;
+        const auto actualHash = juce::SHA256(mappedBytes, mappedSize).toHexString().toLowerCase();
+        if (actualHash != sampleMapExpectedWaveformSHA256)
+            return false;
+    }
+
     // A map may have been loaded before the waveform image. Reject a short
     // replacement before publishing it, rather than leaving mapped voices
     // silently unresolved. The caller must keep audio stopped here.
@@ -249,6 +261,49 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
         destination = static_cast<std::int64_t>(number);
         return true;
     };
+
+    const bool hasWaveformByteCount =
+        rootObject->hasProperty(juce::Identifier("waveform_byte_count"));
+    const bool hasWaveformSHA256 =
+        rootObject->hasProperty(juce::Identifier("waveform_sha256"));
+    if (hasWaveformByteCount != hasWaveformSHA256)
+        return false;
+
+    bool candidateHasWaveformIntegrityMetadata = hasWaveformByteCount;
+    std::size_t candidateWaveformByteCount = 0;
+    juce::String candidateWaveformSHA256;
+    if (candidateHasWaveformIntegrityMetadata) {
+        std::int64_t byteCount = 0;
+        if (!readInteger(*rootObject, "waveform_byte_count", byteCount) ||
+            byteCount <= 0 ||
+            static_cast<std::uint64_t>(byteCount) >
+                static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()))
+            return false;
+
+        candidateWaveformByteCount = static_cast<std::size_t>(byteCount);
+        candidateWaveformSHA256 =
+            rootObject->getProperty("waveform_sha256").toString().trim().toLowerCase();
+        if (candidateWaveformSHA256.length() != 64)
+            return false;
+        for (int i = 0; i < candidateWaveformSHA256.length(); ++i) {
+            const auto character = candidateWaveformSHA256[i];
+            const bool decimal = character >= '0' && character <= '9';
+            const bool hexadecimal =
+                character >= 'a' && character <= 'f';
+            if (!decimal && !hexadecimal)
+                return false;
+        }
+
+        if (waveformMemoryView.isAttached()) {
+            if (candidateWaveformByteCount != waveformMemoryView.sizeInBytes())
+                return false;
+            const auto actualHash = juce::SHA256(
+                waveformMemoryView.data(), waveformMemoryView.sizeInBytes())
+                    .toHexString().toLowerCase();
+            if (actualHash != candidateWaveformSHA256)
+                return false;
+        }
+    }
 
     std::array<technox::SAM9407SampleMapEntry,
                technox::SAM9407VoiceBackend::kMaximumSampleMappings> parsed{};
@@ -369,6 +424,9 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
             return false;
         }
     }
+    sampleMapHasWaveformIntegrityMetadata = candidateHasWaveformIntegrityMetadata;
+    sampleMapExpectedWaveformByteCount = candidateWaveformByteCount;
+    sampleMapExpectedWaveformSHA256 = candidateWaveformSHA256;
     return true;
 }
 
@@ -376,6 +434,9 @@ void QuasimidiTechnoXAudioProcessor::clearSAM9407SampleMap() noexcept
 {
     if (auto* backend = dynamic_cast<technox::SAM9407VoiceBackend*>(voiceBackend.get()))
         backend->clearSampleMappings();
+    sampleMapHasWaveformIntegrityMetadata = false;
+    sampleMapExpectedWaveformByteCount = 0;
+    sampleMapExpectedWaveformSHA256.clear();
 }
 
 std::size_t QuasimidiTechnoXAudioProcessor::getSAM9407SampleMappingCount() const noexcept
