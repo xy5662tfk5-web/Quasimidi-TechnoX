@@ -7388,6 +7388,9 @@ int main(int argc, char** argv) {
                 const auto startCycle = firmwareMachine.elapsedMachineCycles();
                 const auto receiveReadsBefore = firmwareMachine.aciaReceiveReadCount();
                 const auto validReceiveReadsBefore = firmwareMachine.aciaValidReceiveReadCount();
+                const auto receiveAcceptedBefore = firmwareMachine.aciaReceiveAcceptedCount();
+                const auto receiveOverrunsBefore = firmwareMachine.aciaReceiveOverrunCount();
+                const auto receiveModeRejectedBefore = firmwareMachine.aciaReceiveModeRejectedCount();
                 const auto pcBefore = firmwareMachine.cpu().registers().pc;
                 assert(firmwareMachine.scheduleAciaMidiBytes(bytes, size, startCycle));
 
@@ -7432,6 +7435,15 @@ int main(int argc, char** argv) {
                     static_cast<unsigned>(firmwareMachine.lastAciaReceiveRead()),
                     static_cast<unsigned long long>(
                         firmwareMachine.elapsedMachineCycles() - startCycle));
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-ACIA] accepted=+%llu overrun=+%llu modeRejected=+%llu scheduledInput=%zu\\n",
+                    static_cast<unsigned long long>(
+                        firmwareMachine.aciaReceiveAcceptedCount() - receiveAcceptedBefore),
+                    static_cast<unsigned long long>(
+                        firmwareMachine.aciaReceiveOverrunCount() - receiveOverrunsBefore),
+                    static_cast<unsigned long long>(
+                        firmwareMachine.aciaReceiveModeRejectedCount() - receiveModeRejectedBefore),
+                    size);
                 return transmittedBytes;
             };
 
