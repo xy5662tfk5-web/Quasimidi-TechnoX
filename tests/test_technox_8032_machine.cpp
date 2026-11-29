@@ -260,14 +260,15 @@ int main(int argc, char** argv) {
     // ACIA register map, receive data and its INT1 request.
     machine.writeExternal(0xa000, 0x96); // divide-by-64, 8N1, receive interrupt enabled
     machine.injectAciaReceiveByte(0x6c);
-    assert((machine.readInternal(0x88) & 0x08u) == 0); // pin sampled on machine cycle
+    assert((machine.readInternal(0xb0) & 0x08u) == 0); // P3.3 INT1 pin is active-low
     machine.advanceMachineCycles(1);
-    assert((machine.readInternal(0x88) & 0x08u) != 0); // TCON.IE1 level request
+    assert((machine.readInternal(0xb0) & 0x08u) == 0); // level-triggered INT1 stays asserted
+    assert((machine.readInternal(0x88) & 0x08u) == 0); // IE1 is an edge flag, not the level
     assert((machine.readExternal(0xa002) & 0x81u) == 0x81u); // IRQ + RDRF
     assert(machine.readExternal(0xa003) == 0x6c);
     assert((machine.readExternal(0xa002) & 0x81u) == 0); // data read clears IRQ
     machine.advanceMachineCycles(1);
-    assert((machine.readInternal(0x88) & 0x08u) == 0);
+    assert((machine.readInternal(0xb0) & 0x08u) != 0); // P3.3 released high
 
     machine.writeExternal(0xa001, 0x7d);
     std::uint8_t transmitted = 0;
