@@ -65,6 +65,12 @@ The external sample-map format now accepts an optional integer `layer` from 0 th
 
 This is generic layered-sample playback infrastructure. The April 1995 *The Mix* review specifically notes velocity-switching behavior in TechnoX drum kits and reports 6 MB of sample memory; that supports modeling velocity zones as a real instrument behavior, but it does not reveal thresholds, sample addresses or the memory image. A secondary Vintage Synth Explorer specification says “3 samples per performance”; treat that count as a hypothesis, not a recovered IC51 layout. No factory IC51 record has yet been proven to map to one of these generic layers. The exact number, routing, tuning and gain rules of factory sources remain unknown; do not infer them from this candidate map. Sources: [The Mix, April 1995](https://www.muzines.co.uk/articles/revolt-into-style/12193?theme=2), [Vintage Synth Explorer](https://www.vintagesynth.com/quasimidi/technox).
 
+## Image/map bounds handshake
+
+A sample map is now checked against the size of an already attached waveform image before the map is published. In the opposite load order, a candidate waveform image is checked against all previously loaded map entries before the processor replaces its current memory mapping. The comparison uses the map's exclusive `end_word` and the image's actual 16-bit word count. Odd-sized byte images are rejected by the mapping check.
+
+This is only a consistency check: the waveform bytes still have no decoded factory codec or TechnoX address semantics. The 25-bit candidate bus limit remains distinct from the number of words present in the attached file.
+
 ## Manifest-driven external sample-bank builder
 
 For test/reference WAVs, `tools/build_sam9407_sample_bank.py` accepts `--manifest layers.json`. Each manifest entry names a WAV file relative to the capture directory and supplies its bank/program plus optional layer, key range, velocity range, root note, tune, gain, pan and loop metadata. Layer IDs are 0–3. The builder packs a source WAV only once even when several zones reference it, then emits the same `technox-sam9407-map-v1` JSON accepted by the plugin.
