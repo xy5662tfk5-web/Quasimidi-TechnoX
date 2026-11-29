@@ -1205,6 +1205,20 @@ public:
     std::uint8_t readInternal(std::uint8_t address) const noexcept override {
         const int port = portIndex(address);
         if (port < 0) return internal_[address];
+        const auto value = readPortPins(address);
+        auto& event = portReadTrace_[portReadCount_ % portReadTrace_.size()];
+        event.port = static_cast<std::uint8_t>(port);
+        event.value = value;
+        event.machineCycle = elapsedMachineCycles_;
+        ++portReadCount_;
+        return value;
+    }
+
+    // Interrupt arbitration samples the live port pin without adding an
+    // architectural MOV-port read to the diagnostic trace on every CPU step.
+    std::uint8_t readPortPins(std::uint8_t address) const noexcept override {
+        const int port = portIndex(address);
+        if (port < 0) return internal_[address];
         const auto index = static_cast<std::size_t>(port);
         auto mask = externalPortInputMask_[index];
         auto inputValue = externalPortInputValue_[index];
@@ -1221,15 +1235,9 @@ public:
                 (inputValue & static_cast<std::uint8_t>(~externalPort1P3Mask_)) |
                 (dynamicValue & externalPort1P3Mask_));
         }
-        const auto value = static_cast<std::uint8_t>(
+        return static_cast<std::uint8_t>(
             (portPins_[index] & static_cast<std::uint8_t>(~mask)) |
             (inputValue & mask));
-        auto& event = portReadTrace_[portReadCount_ % portReadTrace_.size()];
-        event.port = static_cast<std::uint8_t>(port);
-        event.value = value;
-        event.machineCycle = elapsedMachineCycles_;
-        ++portReadCount_;
-        return value;
     }
 
     void setExternalPortInputs(std::uint8_t portAddress, std::uint8_t mask,
