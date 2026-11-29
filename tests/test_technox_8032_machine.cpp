@@ -7435,15 +7435,22 @@ int main(int argc, char** argv) {
                     static_cast<unsigned>(firmwareMachine.lastAciaReceiveRead()),
                     static_cast<unsigned long long>(
                         firmwareMachine.elapsedMachineCycles() - startCycle));
+                const auto acceptedDelta =
+                    firmwareMachine.aciaReceiveAcceptedCount() - receiveAcceptedBefore;
+                const auto overrunDelta =
+                    firmwareMachine.aciaReceiveOverrunCount() - receiveOverrunsBefore;
+                const auto modeRejectedDelta =
+                    firmwareMachine.aciaReceiveModeRejectedCount() - receiveModeRejectedBefore;
                 std::fprintf(stderr,
                     "[MASTER-VELOCITY-ACIA] accepted=+%llu overrun=+%llu modeRejected=+%llu scheduledInput=%zu\\n",
-                    static_cast<unsigned long long>(
-                        firmwareMachine.aciaReceiveAcceptedCount() - receiveAcceptedBefore),
-                    static_cast<unsigned long long>(
-                        firmwareMachine.aciaReceiveOverrunCount() - receiveOverrunsBefore),
-                    static_cast<unsigned long long>(
-                        firmwareMachine.aciaReceiveModeRejectedCount() - receiveModeRejectedBefore),
+                    static_cast<unsigned long long>(acceptedDelta),
+                    static_cast<unsigned long long>(overrunDelta),
+                    static_cast<unsigned long long>(modeRejectedDelta),
                     size);
+                assert(acceptedDelta == size);
+                assert(overrunDelta == 0u);
+                assert(modeRejectedDelta == 0u);
+                assert(firmwareMachine.scheduledAciaPendingCount() == 0u);
                 std::fprintf(stderr,
                     "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu IE=%02X IP=%02X TCON=%02X SCON=%02X ACIA=%02X irqDepth=%u\\n",
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunByte()),
