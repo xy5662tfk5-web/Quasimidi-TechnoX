@@ -429,3 +429,13 @@ Evidence boundary: RAM `0x36/0x37` have multiple firmware uses. The `0x1494` res
 - These are generic externally supplied mapping capabilities. They do **not** decode IC51 command streams into factory key/velocity zones and do not establish TechnoX's actual sample address map, codec or DSP host protocol.
 - An additional public archive documents 94 Technox-labelled WAV drum recordings (KB6, 14,269 KB); its FAQ limits the material to personal-use context and disallows commercial redistribution. The Drum Machine Collection shows the same 94 named recordings, sourced from Internet Archive. They are useful as reference audio only, not raw waveform memory. See [waveform acquisition notes](../docs/research/WAVEFORM_MEMORY_ACQUISITION.md).
 - CI for the current latest commit must complete before this checkpoint can be marked validated. No authentic factory audio claim is made.
+
+## Multi-layer sample voice renderer — 30 November 2026
+
+- `SAM9407SampleMapEntry` now includes an optional `layer` index (0–3). Legacy maps omit it and remain on layer 0.
+- A voice can now bind up to four independent sample sources. Each layer has its own waveform range, root note/tuning, sample rate, gain/pan, loop state and playback phase; the renderer sums all matched layers into the same MIDI voice.
+- Key/velocity region resolution is performed independently for each layer, so a program can combine multiple sample sources while still selecting alternate zones within each source.
+- Note Off releases every active layer; mono/legato retargeting rebinds all layers when note or velocity changes. Out-of-range layer IDs are rejected.
+- Regression coverage now checks two-source summing in one voice in addition to key zones, velocity layers, legato changes, interpolation, sample loops and address validation.
+- These are candidate external-map features only. Secondary descriptions mention multi-sample sound structures, but the IC51 format has not yet been decoded into factory sample layers, and the physical DSP remains unconfirmed. No factory mapping or authentic sound is claimed.
+- CI for the latest code/test commit is still pending; earlier checkpoint [run #1847](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46052339911) passed the Intel build and all tests before the layer extension.
