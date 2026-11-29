@@ -447,6 +447,30 @@ int main() {
     assert(multiLayerLeft[0] > 0.17f);
     assert(std::isfinite(multiLayerRight[0]));
 
+    // Sample maps are checked against the actual attached image size,
+    // regardless of whether the map or waveform was loaded first.
+    SAM9407VoiceBackend imageBoundsBackend;
+    SAM9407SampleMapEntry imageBoundsEntry{};
+    imageBoundsEntry.bank = 0;
+    imageBoundsEntry.program = 0;
+    imageBoundsEntry.startWord = 0;
+    imageBoundsEntry.endWord = 3;
+    assert(imageBoundsBackend.addSampleMapping(imageBoundsEntry));
+    std::array<std::uint8_t, 4> shortWaveform{{0x00, 0x10, 0x00, 0x20}};
+    MASSWaveformMemoryView shortWaveformView;
+    assert(shortWaveformView.attach(shortWaveform.data(), shortWaveform.size()));
+    assert(!imageBoundsBackend.sampleMappingsFitMemory(shortWaveformView));
+
+    std::array<std::uint8_t, 6> exactWaveform{{0x00, 0x10, 0x00, 0x20, 0x00, 0x30}};
+    MASSWaveformMemoryView exactWaveformView;
+    assert(exactWaveformView.attach(exactWaveform.data(), exactWaveform.size()));
+    assert(imageBoundsBackend.sampleMappingsFitMemory(exactWaveformView));
+
+    std::array<std::uint8_t, 5> oddWaveform{{0x00, 0x10, 0x00, 0x20, 0x00}};
+    MASSWaveformMemoryView oddWaveformView;
+    assert(oddWaveformView.attach(oddWaveform.data(), oddWaveform.size()));
+    assert(!imageBoundsBackend.sampleMappingsFitMemory(oddWaveformView));
+
     // An identical region is replaced rather than duplicated.
     SAM9407VoiceBackend replacementBackend;
     SAM9407SampleMapEntry replacement{};
