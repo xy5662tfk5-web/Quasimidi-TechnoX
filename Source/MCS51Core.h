@@ -583,7 +583,27 @@ private:
         if ((interruptEnable & 0x80u) == 0)
             return false;
         const auto interruptPriority = bus.readInternal(0xb8u); // IP
-        const auto tcon = bus.readInternal(0x88u);
+        auto tcon = bus.readInternal(0x88u);
+
+        // In level-triggered mode, IE0/IE1 are controlled by the external
+        // requesting source, not by the edge detector. Keep the architectural
+        // TCON flags synchronized with the active-low INT0/INT1 pins before
+        // interrupt arbitration so firmware reads observe the real request.
+        const auto externalPins = bus.readPortPins(0xb0u); // P3
+        if ((tcon & 0x01u) == 0u) { // IT0=0: low-level INT0
+            const bool active = (externalPins & 0x04u) == 0u; // P3.2
+            tcon = active
+                ? static_cast<std::uint8_t>(tcon | 0x02u)
+                : static_cast<std::uint8_t>(tcon & static_cast<std::uint8_t>(~0x02u));
+        }
+        if ((tcon & 0x04u) == 0u) { // IT1=0: low-level INT1
+            const bool active = (externalPins & 0x08u) == 0u; // P3.3
+            tcon = active
+                ? static_cast<std::uint8_t>(tcon | 0x08u)
+                : static_cast<std::uint8_t>(tcon & static_cast<std::uint8_t>(~0x08u));
+        }
+        if (tcon != bus.readInternal(0x88u))
+            bus.writeInternal(0x88u, tcon);
 
         struct PendingInterrupt {
             std::uint8_t enableMask;
@@ -613,19 +633,7 @@ private:
                 if (((interruptPriority & source.priorityMask) != 0) != (priority != 0))
                     continue;
                 const auto flags = bus.readInternal(source.flagAddress);
-                bool pending = (flags & source.flagMask) != 0;
-                if (source.clearMode == 2u) {
-                    // INT0/INT1 are active-low pins. In edge-triggered mode
-                    // TCON.IE0/IE1 records the falling edge; in level mode
-                    // the live pin level itself is the pending condition.
-                    const bool int0 = source.vectorLow == 0x03u;
-                    const auto triggerModeMask = int0 ? 0x01u : 0x04u;
-                    const auto portPinMask = int0 ? 0x04u : 0x08u;
-                    const bool edgeTriggered = (tcon & triggerModeMask) != 0;
-                    if (!edgeTriggered)
-                        pending = (bus.readPortPins(0xb0u) & portPinMask) == 0;
-                }
-                if (!pending)
+                if ((flags & source.flagMask) == 0)
                     continue;
 
                 push(bus, static_cast<std::uint8_t>(registers_.pc & 0xffu));
