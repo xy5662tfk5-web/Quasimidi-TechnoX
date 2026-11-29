@@ -93,6 +93,11 @@ private:
     technox::MASSResourceROM resourceROM;
     std::unique_ptr<juce::MemoryMappedFile> waveformMemoryFile;
     technox::MASSWaveformMemoryView waveformMemoryView;
+    // Optional fingerprint from newer sample-map manifests. Empty/false
+    // preserves compatibility with legacy maps that predate pair binding.
+    juce::String sampleMapExpectedWaveformSHA256;
+    std::size_t sampleMapExpectedWaveformByteCount = 0;
+    bool sampleMapHasWaveformIntegrityMetadata = false;
     technox::MASSIC51ExternalSoundMemoryImage externalSoundMemoryImage;
     technox::MASSResourceProgramCatalog resourceProgramCatalog;
     technox::MASSFX1ResourceCatalog resourceFX1Catalog;
