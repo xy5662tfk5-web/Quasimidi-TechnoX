@@ -71,6 +71,14 @@ A sample map is now checked against the size of an already attached waveform ima
 
 This is only a consistency check: the waveform bytes still have no decoded factory codec or TechnoX address semantics. The 25-bit candidate bus limit remains distinct from the number of words present in the attached file.
 
+## Factory Part sound controls: evidence boundary
+
+The TechnoX owner’s manual documents the Part controls for low-pass cutoff, resonance, EG attack/decay/release, pitch sensitivity and velocity response. In the Part editor schema, cutoff/resonance/EG values are stored as seven-bit values with a signed display offset of -64 (display range -64..+63); they are offsets around each sound's default settings, not absolute Hertz or millisecond values. They therefore cannot be applied as standalone absolute filter/envelope times without recovering each program's base values and the firmware/DSP conversion.
+
+The manual also describes eight System velocity-response choices: `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, and `Fix`. The per-Part SysEx field is separately represented by `PartParameter::velocityCurve` with raw range 0..14. The manual gives qualitative descriptions (linear compression/expansion, exponential compression/expansion, or fixed response), but does not publish the exact 15 per-Part transfer tables or numeric coefficients. It explicitly discusses velocity curves cross-fading layers in layered Performances, which is consistent with zone/layer selection being a real feature; it does not reveal the factory layer boundaries.
+
+Implementation rule: keep the captured seven-bit Part bytes and labels intact, but do not turn the signed offsets into hard-coded ADSR or filter values, and do not invent the velocity curve formulas. Decode the IC4 lookup/parameter path or capture the actual transfer behavior before wiring these into the candidate sample renderer. Sources: [TechnoX owner’s manual](https://www.deepsonic.ch/deep/docs_manuals/quasimidi_technox_manual.pdf), Part Edit and System velocity-curve sections; [Part model](../../Source/TechnoXPartModel.h).
+
 ## Manifest-driven external sample-bank builder
 
 For test/reference WAVs, `tools/build_sam9407_sample_bank.py` accepts `--manifest layers.json`. Each manifest entry names a WAV file relative to the capture directory and supplies its bank/program plus optional layer, key range, velocity range, root note, tune, gain, pan and loop metadata. Layer IDs are 0–3. The builder packs a source WAV only once even when several zones reference it, then emits the same `technox-sam9407-map-v1` JSON accepted by the plugin.
