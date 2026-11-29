@@ -4367,6 +4367,141 @@ int main(int argc, char** argv) {
                          restoreDefaultCurveMessage.data(),
                          restoreDefaultCurveMessage.size());
 
+        // The system-wide Master Velocity Curve is a separate System SysEx
+        // field at address 00 00 0B (raw values 0..7). Sweep every documented
+        // mode with an otherwise fixed Part/program/note and MIDI velocity.
+        // Observe firmware register A at 0x2027 and the opaque fourth command;
+        // do not assign an audio-device meaning to those bytes here.
+        struct MasterVelocityCurveProbe {
+            std::uint8_t rawCurve = 0;
+            std::uint8_t helperOutput = 0;
+            std::array<std::array<std::uint8_t, 4>, 5> packets{};
+        };
+        constexpr std::array<std::uint8_t, 8> masterVelocityCurveValues{{
+            0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u
+        }};
+        std::array<MasterVelocityCurveProbe, masterVelocityCurveValues.size()>
+            masterVelocityCurveResults{};
+        const auto makeMasterVelocityCurveSysEx = [](std::uint8_t rawCurve) {
+            return std::array<std::uint8_t, 10>{{
+                0xf0u, 0x3fu, 0x00u, 0x22u, 0x44u,
+                0x00u, 0x00u, 0x0bu, rawCurve, 0xf7u
+            }};
+        };
+        for (std::size_t curveIndex = 0;
+             curveIndex < masterVelocityCurveValues.size(); ++curveIndex) {
+            runRealMidiStage("Release Note 64 before Master Velocity Curve probe",
+                             curveProbeNoteOff.data(), curveProbeNoteOff.size());
+            const auto curveSysEx =
+                makeMasterVelocityCurveSysEx(masterVelocityCurveValues[curveIndex]);
+            runRealMidiStage("Set System Master Velocity Curve",
+                             curveSysEx.data(), curveSysEx.size());
+
+            firmwareMachine.clearInstructionWatchForTesting();
+            const auto curveNotePacketStart =
+                firmwareMachine.soundCommandPacketCount();
+            runRealMidiStage("Note 64 velocity 50 / Master Velocity Curve sweep",
+                             sameNoteLowerVelocity.data(),
+                             sameNoteLowerVelocity.size());
+            const auto curveNotePacketCount =
+                firmwareMachine.soundCommandPacketCount() - curveNotePacketStart;
+            assert(curveNotePacketCount == 549u);
+
+            auto& result = masterVelocityCurveResults[curveIndex];
+            result.rawCurve = masterVelocityCurveValues[curveIndex];
+            for (std::size_t packetIndex = 0;
+                 packetIndex < result.packets.size(); ++packetIndex) {
+                result.packets[packetIndex] = firmwareMachine.soundCommandPacketAt(
+                    curveNotePacketStart + packetIndex).bytes;
+            }
+
+            bool foundVelocityHelper = false;
+            for (std::size_t watchIndex = 0;
+                 watchIndex < firmwareMachine.instructionWatchCountForTesting();
+                 ++watchIndex) {
+                const auto& event =
+                    firmwareMachine.instructionWatchAtForTesting(watchIndex);
+                if (event.instructionPC == 0x2027u) {
+                    result.helperOutput = event.accumulator;
+                    foundVelocityHelper = true;
+                }
+            }
+            assert(foundVelocityHelper);
+            assert(result.packets[3][0] == 0x0au);
+            assert(result.packets[3][1] == 0x00u);
+            assert(result.packets[3][3] <= 0x07u);
+            std::printf(
+                "MASTER-VELOCITY-CURVE raw=%02X helper2027=%02X packet4=%02X %02X %02X %02X\n",
+                static_cast<unsigned>(result.rawCurve),
+                static_cast<unsigned>(result.helperOutput),
+                static_cast<unsigned>(result.packets[3][0]),
+                static_cast<unsigned>(result.packets[3][1]),
+                static_cast<unsigned>(result.packets[3][2]),
+                static_cast<unsigned>(result.packets[3][3]));
+        }
+
+        // Linear mode (raw 0) must reproduce the previously captured
+        // velocity-50 baseline for the same Part/program/note.
+        assert(masterVelocityCurveResults[0].packets[3] ==
+               firmwareMachine.soundCommandPacketAt(lowerVelocityPacketStart + 3u).bytes);
+
+        // Fix mode (raw 7 per the owner’s manual) should remove dependence on
+        // MIDI velocity. Compare the same fixed Part/note at velocity 50 and
+        // 100, observing only firmware-derived helper and packet values.
+        runRealMidiStage("Release Note 64 before Master Velocity Fix comparison",
+                         curveProbeNoteOff.data(), curveProbeNoteOff.size());
+        const auto fixCurveSysEx = makeMasterVelocityCurveSysEx(7u);
+        runRealMidiStage("Set Master Velocity Curve Fix",
+                         fixCurveSysEx.data(), fixCurveSysEx.size());
+        firmwareMachine.clearInstructionWatchForTesting();
+        const auto fixHighVelocityPacketStart =
+            firmwareMachine.soundCommandPacketCount();
+        runRealMidiStage("Note 64 velocity 100 / Master Velocity Fix",
+                         secondNoteOn.data(), secondNoteOn.size());
+        assert(firmwareMachine.soundCommandPacketCount() -
+               fixHighVelocityPacketStart == 549u);
+        std::uint8_t fixHighVelocityHelperOutput = 0;
+        bool foundFixHighVelocityHelper = false;
+        for (std::size_t watchIndex = 0;
+             watchIndex < firmwareMachine.instructionWatchCountForTesting();
+             ++watchIndex) {
+            const auto& event =
+                firmwareMachine.instructionWatchAtForTesting(watchIndex);
+            if (event.instructionPC == 0x2027u) {
+                fixHighVelocityHelperOutput = event.accumulator;
+                foundFixHighVelocityHelper = true;
+            }
+        }
+        assert(foundFixHighVelocityHelper);
+        const auto fixLowVelocityHelperOutput =
+            masterVelocityCurveResults[7].helperOutput;
+        const auto fixLowVelocityPacket = masterVelocityCurveResults[7].packets[3];
+        const auto fixHighVelocityPacket =
+            firmwareMachine.soundCommandPacketAt(fixHighVelocityPacketStart + 3u).bytes;
+        assert(fixHighVelocityHelperOutput == fixLowVelocityHelperOutput);
+        assert(fixHighVelocityPacket == fixLowVelocityPacket);
+        std::printf(
+            "MASTER-VELOCITY-FIX low50 helper2027=%02X packet4=%02X %02X %02X %02X "
+            "high100 helper2027=%02X packet4=%02X %02X %02X %02X\n",
+            static_cast<unsigned>(fixLowVelocityHelperOutput),
+            static_cast<unsigned>(fixLowVelocityPacket[0]),
+            static_cast<unsigned>(fixLowVelocityPacket[1]),
+            static_cast<unsigned>(fixLowVelocityPacket[2]),
+            static_cast<unsigned>(fixLowVelocityPacket[3]),
+            static_cast<unsigned>(fixHighVelocityHelperOutput),
+            static_cast<unsigned>(fixHighVelocityPacket[0]),
+            static_cast<unsigned>(fixHighVelocityPacket[1]),
+            static_cast<unsigned>(fixHighVelocityPacket[2]),
+            static_cast<unsigned>(fixHighVelocityPacket[3]));
+
+        // Leave the factory/default System Master Velocity Curve selected.
+        runRealMidiStage("Release Note 64 after Master Velocity Curve sweep",
+                         curveProbeNoteOff.data(), curveProbeNoteOff.size());
+        const auto restoreMasterVelocityCurve = makeMasterVelocityCurveSysEx(0u);
+        runRealMidiStage("Restore System Master Velocity Curve raw zero",
+                         restoreMasterVelocityCurve.data(),
+                         restoreMasterVelocityCurve.size());
+
         // New-pitch probe: keep Part/program/velocity fixed and change only
         // pitch to 65. Capture the live 09B9 arithmetic inputs, the exact
         // MOVX bytes consumed by 09DA, and the resulting 0A4F writer registers.
