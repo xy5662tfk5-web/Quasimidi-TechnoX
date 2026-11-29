@@ -7512,11 +7512,89 @@ int main(int argc, char** argv) {
                         static_cast<unsigned>(factoryDefaultCurve));
             assert(factoryDefaultCurve == 0u);
 
+            // Capture the per-note command prefix with pitch/Part/program
+            // held constant while only incoming MIDI velocity changes.
+            // This first pass records the firmware's actual bytes without
+            // assigning amplitude/envelope/sample semantics to packet fields.
+            struct MasterVelocityNoteProbe {
+                std::uint8_t inputVelocity = 0;
+                std::array<std::array<std::uint8_t, 4>, 5> packetPrefix{};
+            };
+            const std::array<std::uint8_t, 3> note64OffForMasterCurve{{
+                0x80u, 0x40u, 0x40u
+            }};
+            const auto captureMasterVelocityNote = [&](const char* label,
+                                                        std::uint8_t velocity) {
+                runRealMidiStage("Release Note 64 before Master Velocity probe",
+                                 note64OffForMasterCurve.data(),
+                                 note64OffForMasterCurve.size());
+                const std::array<std::uint8_t, 3> noteOn{{
+                    0x90u, 0x40u, velocity
+                }};
+                const auto packetStart = firmwareMachine.soundCommandPacketCount();
+                runRealMidiStage(label, noteOn.data(), noteOn.size());
+                const auto packetCount =
+                    firmwareMachine.soundCommandPacketCount() - packetStart;
+                assert(packetCount == 549u);
+
+                MasterVelocityNoteProbe probe{};
+                probe.inputVelocity = velocity;
+                for (std::size_t packet = 0; packet < probe.packetPrefix.size(); ++packet)
+                    probe.packetPrefix[packet] =
+                        firmwareMachine.soundCommandPacketAt(packetStart + packet).bytes;
+                std::printf(
+                    "MASTER-VELOCITY-NOTE label=%s input=%02X packets=%zu "
+                    "p1=%02X %02X %02X %02X p2=%02X %02X %02X %02X "
+                    "p3=%02X %02X %02X %02X p4=%02X %02X %02X %02X "
+                    "p5=%02X %02X %02X %02X\n",
+                    label, static_cast<unsigned>(velocity), packetCount,
+                    probe.packetPrefix[0][0], probe.packetPrefix[0][1],
+                    probe.packetPrefix[0][2], probe.packetPrefix[0][3],
+                    probe.packetPrefix[1][0], probe.packetPrefix[1][1],
+                    probe.packetPrefix[1][2], probe.packetPrefix[1][3],
+                    probe.packetPrefix[2][0], probe.packetPrefix[2][1],
+                    probe.packetPrefix[2][2], probe.packetPrefix[2][3],
+                    probe.packetPrefix[3][0], probe.packetPrefix[3][1],
+                    probe.packetPrefix[3][2], probe.packetPrefix[3][3],
+                    probe.packetPrefix[4][0], probe.packetPrefix[4][1],
+                    probe.packetPrefix[4][2], probe.packetPrefix[4][3]);
+                return probe;
+            };
+
+            const auto linHigh = captureMasterVelocityNote(
+                "Master Lin / Note 64 velocity 100", 100u);
+            const auto linLow = captureMasterVelocityNote(
+                "Master Lin / Note 64 velocity 50", 50u);
+            const auto fixBeforeWrite = factoryDefaultCurve;
+            assert(fixBeforeWrite == 0u);
+
             writeMasterVelocityCurve(7u); // Fix
             const auto fixReadback = readMasterVelocityCurve("after-fix-write");
             std::printf("MASTER-VELOCITY-FIX-READBACK=%02X\n",
                         static_cast<unsigned>(fixReadback));
             assert(fixReadback == 7u);
+
+            const auto fixHigh = captureMasterVelocityNote(
+                "Master Fix / Note 64 velocity 100", 100u);
+            const auto fixLow = captureMasterVelocityNote(
+                "Master Fix / Note 64 velocity 50", 50u);
+
+            // Compare the observed command prefix by packet position. The
+            // trace remains diagnostic until the receiving DSP protocol is
+            // identified; it is not labelled as an amplitude measurement.
+            for (std::size_t packet = 0; packet < linHigh.packetPrefix.size(); ++packet) {
+                const bool linDifferent = linHigh.packetPrefix[packet] !=
+                    linLow.packetPrefix[packet];
+                const bool fixDifferent = fixHigh.packetPrefix[packet] !=
+                    fixLow.packetPrefix[packet];
+                std::printf(
+                    "MASTER-VELOCITY-DIFF packet=%zu Lin=%u Fix=%u\n",
+                    packet + 1u, static_cast<unsigned>(linDifferent),
+                    static_cast<unsigned>(fixDifferent));
+            }
+            runRealMidiStage("Release Note 64 after Master Velocity probes",
+                             note64OffForMasterCurve.data(),
+                             note64OffForMasterCurve.size());
 
             writeMasterVelocityCurve(factoryDefaultCurve);
             const auto restoredReadback = readMasterVelocityCurve("after-restore-write");
