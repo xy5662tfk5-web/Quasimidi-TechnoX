@@ -56,3 +56,25 @@ This closes the firmware dataflow from the velocity-sensitive `0x1848` result to
 ## Next experiment
 
 Repeat the same instruction watch with a second pitch and a second active Part while holding velocity fixed. Assert the intermediate A/R4/R3 values at `0x2089`, `0x208B`, and `0x208E`, then compare which fields change with pitch and Part. Keep this separate from the still-unidentified host-port handshake and sample-memory path.
+
+## Part Velocity Curve field probe — 30 November 2026
+
+A controlled IC4/8032 regression was added and passed in Intel CI run [#1879](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46292918657), commit `41779e274142f6c9eb00ce5a7697009c633c2c9e`. It keeps Part 1, bank/program, note 64 and incoming MIDI velocity 100 fixed, releases the key before each repetition, and changes only the Part SysEx byte at parameter offset `0x11`:
+
+| Part Velocity Curve raw value | XDATA parameter write | A at return `0x2027` | Fourth command |
+|---:|---:|---:|---|
+| `0x00` | `7C25=00` | `0F` | `0A 00 78 00` |
+| `0x07` | `7C25=07` | `0F` | `0A 00 78 00` |
+| `0x0E` | `7C25=0E` | `0F` | `0A 00 78 00` |
+
+Each Note On still emitted 549 four-byte SoundHost transactions. The result proves that the parameter byte reaches the firmware-visible `0x7C25` window, but this specific Note On command's captured `0x2027` / fourth-packet values do not change across these three Part settings at velocity 100.
+
+**Interpretation limit:** this is not evidence that the Part velocity-curve setting is ignored. The TechnoX manual describes per-Part velocity curves as a way to create crossfades between Performance layers, so the effect may be applied downstream by the unidentified sound processor rather than by the IC4 command fields measured here. The manual lists the Part field at offset `0x11`, range `0..14` (pages 37–38): https://www.deepsonic.ch/deep/docs_manuals/quasimidi_technox_manual.pdf
+
+## Global Master Velocity Curve: confirmed manual map, firmware application still open
+
+The owner’s manual documents a separate System parameter at address `00 00 0B`, range `0..7`, for the Master Velocity Curve. It lists these modes: `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, `Fix`. It describes `Lin` as unchanged input velocity and `Fix` as identical velocity for every note. Sources: page 28 and the System Address Offset table on page 36 of https://www.bn1studio.co.uk/wp-content/uploads/2022/05/quasimidi-technox-manual-478196.pdf
+
+An initial automated attempt sent the documented 10-byte System parameter dump frame `F0 3F dv 22 44 00 00 0B value F7`, then tried to measure the subsequent Note On. In the present test fixture, the firmware did not reach the expected Note On dispatcher after this System write (no `0x57A8` or SoundHost packet increment). The same happened when the first test value was changed from 0 to 1. This is a test-path limitation, not a measured velocity curve and not evidence that the physical instrument ignores the command. The unstable probe was removed from the mandatory regression suite so it cannot block the known-good firmware/build tests.
+
+Next step for the global curve is to resolve the System SysEx state/return path or set the menu value through the original panel-event path, then capture the firmware/DSP boundary for several incoming velocities. Do not add guessed exponential tables or assert the Raven's fixed value for TechnoX; the TechnoX manual itself does not publish numeric transfer tables.
