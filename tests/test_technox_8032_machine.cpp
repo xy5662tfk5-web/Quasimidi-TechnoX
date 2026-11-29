@@ -7445,11 +7445,17 @@ int main(int argc, char** argv) {
                         firmwareMachine.aciaReceiveModeRejectedCount() - receiveModeRejectedBefore),
                     size);
                 std::fprintf(stderr,
-                    "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu\\n",
+                    "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu IE=%02X IP=%02X TCON=%02X SCON=%02X ACIA=%02X irqDepth=%u\\n",
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunByte()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunHeldByte()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunPC()),
-                    static_cast<unsigned long long>(firmwareMachine.lastAciaOverrunCycle()));
+                    static_cast<unsigned long long>(firmwareMachine.lastAciaOverrunCycle()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunIE()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunIP()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunTCON()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunSCON()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunControl()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunInterruptDepth()));
                 return transmittedBytes;
             };
 
