@@ -549,6 +549,9 @@ public:
     }
     bool halted() const noexcept { return halted_; }
     std::uint64_t totalCycles() const noexcept { return totalCycles_; }
+    std::uint8_t interruptDepthForTesting() const noexcept {
+        return interruptDepth_;
+    }
 
     static constexpr std::uint8_t bitAddressToByte(std::uint8_t bitAddress) noexcept {
         return bitAddress < 0x80u
