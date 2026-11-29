@@ -233,6 +233,7 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
         std::int64_t gain = 127, pan = 64, loopStart = 0, loopEnd = 0;
         std::int64_t keyLow = 0, keyHigh = 127;
         std::int64_t velocityLow = 0, velocityHigh = 127;
+        std::int64_t layer = 0;
         if (!readInteger(*object, "bank", bank) ||
             !readInteger(*object, "program", program) ||
             !readInteger(*object, "start_word", start) ||
@@ -254,6 +255,7 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
             !optionalInteger("key_high", keyHigh) ||
             !optionalInteger("velocity_low", velocityLow) ||
             !optionalInteger("velocity_high", velocityHigh) ||
+            !optionalInteger("layer", layer) ||
             !optionalInteger("loop_start_word", loopStart) ||
             !optionalInteger("loop_end_word", loopEnd))
             return false;
@@ -270,6 +272,8 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
             keyLow < 0 || keyLow > 127 || keyHigh < keyLow || keyHigh > 127 ||
             velocityLow < 0 || velocityLow > 127 ||
             velocityHigh < velocityLow || velocityHigh > 127 ||
+            layer < 0 || layer >= static_cast<std::int64_t>(
+                technox::SAM9407VoiceBackend::kMaximumLayersPerVoice) ||
             loopStart < 0 || loopEnd < 0)
             return false;
 
@@ -284,6 +288,7 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
         entry.keyHigh = static_cast<std::uint8_t>(keyHigh);
         entry.velocityLow = static_cast<std::uint8_t>(velocityLow);
         entry.velocityHigh = static_cast<std::uint8_t>(velocityHigh);
+        entry.layer = static_cast<std::uint8_t>(layer);
         entry.loopStartWord = static_cast<std::uint32_t>(loopStart);
         entry.loopEndWord = static_cast<std::uint32_t>(loopEnd);
 
