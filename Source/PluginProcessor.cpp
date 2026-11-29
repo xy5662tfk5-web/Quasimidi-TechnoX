@@ -305,7 +305,11 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
             velocityHigh < velocityLow || velocityHigh > 127 ||
             layer < 0 || layer >= static_cast<std::int64_t>(
                 technox::SAM9407VoiceBackend::kMaximumLayersPerVoice) ||
-            loopStart < 0 || loopEnd < 0)
+            loopStart < 0 || loopEnd < 0 ||
+            loopStart > static_cast<std::int64_t>(
+                technox::SAM9407ExternalMemoryBus::kAddressSpaceWordCount) ||
+            loopEnd > static_cast<std::int64_t>(
+                technox::SAM9407ExternalMemoryBus::kAddressSpaceWordCount))
             return false;
 
         entry.startWord = static_cast<std::uint32_t>(start);
