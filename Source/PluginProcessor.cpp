@@ -175,6 +175,16 @@ bool QuasimidiTechnoXAudioProcessor::loadWaveformMemoryFile(const juce::File& fi
     if (!candidateView.attach(mappedBytes, mappedSize))
         return false;
 
+    // A map may have been loaded before the waveform image. Reject a short
+    // replacement before publishing it, rather than leaving mapped voices
+    // silently unresolved. The caller must keep audio stopped here.
+    if (const auto* backend =
+            dynamic_cast<const technox::SAM9407VoiceBackend*>(voiceBackend.get())) {
+        if (backend->sampleMappingCount() != 0u &&
+            !backend->sampleMappingsFitMemory(candidateView))
+            return false;
+    }
+
     // The new view points into mappedFile. Move ownership first, then publish
     // the stable view object to the backend. The caller must keep audio stopped.
     waveformMemoryView = candidateView;
@@ -318,6 +328,14 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
     for (std::size_t i = 0; i < parsedCount; ++i)
         if (!validator.addSampleMapping(parsed[i]))
             return false;
+
+    // If memory is already mapped, validate all exclusive end-word addresses
+    // against its actual length before replacing the currently active map.
+    // When the map is loaded first, loadWaveformMemoryFile performs the
+    // symmetric check before attaching the image.
+    if (waveformMemoryView.isAttached() &&
+        !validator.sampleMappingsFitMemory(waveformMemoryView))
+        return false;
 
     backend->clearSampleMappings();
     for (std::size_t i = 0; i < parsedCount; ++i) {
