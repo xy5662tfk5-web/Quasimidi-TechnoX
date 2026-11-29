@@ -4295,10 +4295,16 @@ int main(int argc, char** argv) {
             std::array<std::array<std::uint8_t, 4>, 5> packets{};
         };
         constexpr std::array<std::uint8_t, 3> partVelocityCurves{{0u, 7u, 14u}};
+        const std::array<std::uint8_t, 3> curveProbeNoteOff{{0x80u, 0x40u, 0x40u}};
         std::array<PartVelocityCurveProbe, partVelocityCurves.size()>
             partVelocityCurveResults{};
         for (std::size_t curveIndex = 0;
              curveIndex < partVelocityCurves.size(); ++curveIndex) {
+            // Release all currently-held copies of this key before each probe.
+            // The firmware suppresses a duplicate Note On while the same key
+            // remains active, so a no-packet result is not a curve response.
+            runRealMidiStage("Release Note 64 before Part velocity curve probe",
+                             curveProbeNoteOff.data(), curveProbeNoteOff.size());
             auto curvePartMessage = temporaryPart1;
             curvePartMessage[8u +
                 static_cast<std::size_t>(technox::PartParameter::velocityCurve)] =
@@ -4352,6 +4358,8 @@ int main(int argc, char** argv) {
         // velocity 100/50 differential. Do not infer a formula from only the
         // three anchor points; the other raw values still require a full sweep.
         assert(partVelocityCurveResults[0].packets[3] == referenceVelocityPackets[3]);
+        runRealMidiStage("Release final Note 64 after Part velocity curve sweep",
+                         curveProbeNoteOff.data(), curveProbeNoteOff.size());
         auto restoreDefaultCurveMessage = temporaryPart1;
         restoreDefaultCurveMessage[8u +
             static_cast<std::size_t>(technox::PartParameter::velocityCurve)] = 0u;
