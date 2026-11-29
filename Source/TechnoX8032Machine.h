@@ -670,6 +670,9 @@ public:
         aciaReceive_ = 0;
         aciaReceiveReadCount_ = 0;
         aciaValidReceiveReadCount_ = 0;
+        aciaReceiveAcceptedCount_ = 0;
+        aciaReceiveOverrunCount_ = 0;
+        aciaReceiveModeRejectedCount_ = 0;
         lastAciaReceiveRead_ = 0;
         lastValidAciaReceiveRead_ = 0;
         aciaTransmit_ = 0;
@@ -2000,13 +2003,18 @@ public:
 
     void injectAciaReceiveByte(std::uint8_t value) noexcept {
         // The firmware selects the ACIA's divide-by-64 mode (CR1:CR0=10),
-        // which matches the 31.25 kbaud MIDI stream on the inferred 2 MHz clock.
-        if ((aciaControl_ & 0x03u) != 0x02u)
+        // which matches 31.25 kbaud MIDI on the inferred 2 MHz clock.
+        if ((aciaControl_ & 0x03u) != 0x02u) {
+            ++aciaReceiveModeRejectedCount_;
             return;
-        if ((aciaStatus_ & 0x01u) != 0)
+        }
+        if ((aciaStatus_ & 0x01u) != 0) {
             aciaStatus_ = static_cast<std::uint8_t>(aciaStatus_ | 0x20u); // overrun
-        else
+            ++aciaReceiveOverrunCount_;
+        } else {
             aciaReceive_ = value;
+            ++aciaReceiveAcceptedCount_;
+        }
         aciaStatus_ = static_cast<std::uint8_t>(aciaStatus_ | 0x01u); // RDRF
         refreshAciaInterrupt();
     }
@@ -2063,6 +2071,9 @@ public:
     }
     std::uint64_t aciaReceiveReadCount() const noexcept { return aciaReceiveReadCount_; }
     std::uint64_t aciaValidReceiveReadCount() const noexcept { return aciaValidReceiveReadCount_; }
+    std::uint64_t aciaReceiveAcceptedCount() const noexcept { return aciaReceiveAcceptedCount_; }
+    std::uint64_t aciaReceiveOverrunCount() const noexcept { return aciaReceiveOverrunCount_; }
+    std::uint64_t aciaReceiveModeRejectedCount() const noexcept { return aciaReceiveModeRejectedCount_; }
     std::size_t scheduledAciaPendingCount() const noexcept { return scheduledAciaCount_; }
     std::uint8_t lastAciaReceiveRead() const noexcept { return lastAciaReceiveRead_; }
     std::uint8_t lastValidAciaReceiveRead() const noexcept { return lastValidAciaReceiveRead_; }
@@ -2597,6 +2608,9 @@ private:
     std::uint8_t aciaReceive_ = 0;
     std::uint64_t aciaReceiveReadCount_ = 0;
     std::uint64_t aciaValidReceiveReadCount_ = 0;
+    std::uint64_t aciaReceiveAcceptedCount_ = 0;
+    std::uint64_t aciaReceiveOverrunCount_ = 0;
+    std::uint64_t aciaReceiveModeRejectedCount_ = 0;
     std::uint8_t lastAciaReceiveRead_ = 0;
     std::uint8_t lastValidAciaReceiveRead_ = 0;
     std::uint8_t aciaTransmit_ = 0;
