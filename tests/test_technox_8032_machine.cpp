@@ -7374,63 +7374,91 @@ int main(int argc, char** argv) {
                         static_cast<unsigned>(event.index),
                         static_cast<unsigned>(event.syntheticResponse));
         }
-        // Read, but do not alter, the documented System Master Velocity
-        // Curve byte at address 00 00 0B. The manual's Request Data opcode is
-        // 0x52; returned bytes leave the emulated ACIA transmitter (A001).
-        // Poll in short slices so no transmitted byte can be overwritten by
-        // a later UART write before the test drains it.
+        // Round-trip the documented System Master Velocity Curve parameter.
+        // First request the factory/default value, set Fix (raw 7), read it
+        // back, then restore the original value and verify the restoration.
+        // This block runs after all voice probes so System edits cannot perturb
+        // any Note On packet comparisons.
         {
-            std::uint8_t discarded = 0;
-            while (firmwareMachine.takeAciaTransmitByte(discarded)) {}
-            const std::array<std::uint8_t, 11> requestMasterVelocityCurve{{
-                0xf0u, 0x3fu, 0x00u, 0x22u, 0x52u,
-                0x00u, 0x00u, 0x0bu, 0x00u, 0x01u, 0xf7u
-            }};
-            const auto requestStartCycle = firmwareMachine.elapsedMachineCycles();
-            assert(firmwareMachine.scheduleAciaMidiBytes(
-                requestMasterVelocityCurve.data(),
-                requestMasterVelocityCurve.size(), requestStartCycle));
+            const auto transactSysEx = [&](const std::uint8_t* bytes,
+                                           std::size_t size,
+                                           bool waitForReply) {
+                std::uint8_t discarded = 0;
+                while (firmwareMachine.takeAciaTransmitByte(discarded)) {}
+                const auto startCycle = firmwareMachine.elapsedMachineCycles();
+                assert(firmwareMachine.scheduleAciaMidiBytes(bytes, size, startCycle));
 
-            std::vector<std::uint8_t> response;
-            const auto maximumCycles =
-                firmwareMachine.midiByteMachineCycles() *
-                    (requestMasterVelocityCurve.size() + 8u) +
-                4000000u;
-            const auto deadlineCycle = requestStartCycle + maximumCycles;
-            while (firmwareMachine.elapsedMachineCycles() < deadlineCycle) {
-                (void) firmwareMachine.runForMachineCycles(32u);
-                std::uint8_t transmitted = 0;
-                while (firmwareMachine.takeAciaTransmitByte(transmitted))
-                    response.push_back(transmitted);
-                if (!response.empty() && response.back() == 0xf7u)
-                    break;
+                std::vector<std::uint8_t> transmittedBytes;
+                const auto budget = waitForReply
+                    ? firmwareMachine.midiByteMachineCycles() * (size + 8u) + 4000000u
+                    : firmwareMachine.midiByteMachineCycles() * (size + 8u) + 7000000u;
+                const auto deadline = startCycle + budget;
+                while (firmwareMachine.elapsedMachineCycles() < deadline) {
+                    (void) firmwareMachine.runForMachineCycles(32u);
+                    std::uint8_t value = 0;
+                    while (firmwareMachine.takeAciaTransmitByte(value))
+                        transmittedBytes.push_back(value);
+                    if (waitForReply && !transmittedBytes.empty() &&
+                        transmittedBytes.back() == 0xf7u)
+                        break;
+                    assert(!firmwareMachine.cpuFaulted());
+                }
+
+                (void) firmwareMachine.runForMachineCycles(
+                    firmwareMachine.midiByteMachineCycles());
+                std::uint8_t trailing = 0;
+                while (firmwareMachine.takeAciaTransmitByte(trailing))
+                    transmittedBytes.push_back(trailing);
                 assert(!firmwareMachine.cpuFaulted());
-            }
+                return transmittedBytes;
+            };
 
-            // Let the final UART byte finish and drain any remaining response
-            // before the test exits. This request is deliberately at the end
-            // of the suite so it cannot perturb the preceding voice probes.
-            (void) firmwareMachine.runForMachineCycles(
-                firmwareMachine.midiByteMachineCycles());
-            std::uint8_t trailingByte = 0;
-            while (firmwareMachine.takeAciaTransmitByte(trailingByte))
-                response.push_back(trailingByte);
+            const auto readMasterVelocityCurve = [&]() -> std::uint8_t {
+                const std::array<std::uint8_t, 11> request{{
+                    0xf0u, 0x3fu, 0x00u, 0x22u, 0x52u,
+                    0x00u, 0x00u, 0x0bu, 0x00u, 0x01u, 0xf7u
+                }};
+                const auto response = transactSysEx(
+                    request.data(), request.size(), true);
+                std::printf("MASTER-VELOCITY-REQUEST response:");
+                for (const auto byte : response)
+                    std::printf(" %02X", static_cast<unsigned>(byte));
+                std::printf("\\n");
+                assert(response.size() == 10u);
+                assert(response[0] == 0xf0u && response[1] == 0x3fu &&
+                       response[2] == 0x00u && response[3] == 0x22u &&
+                       response[4] == 0x44u && response[5] == 0x00u &&
+                       response[6] == 0x00u && response[7] == 0x0bu &&
+                       response[8] <= 0x07u && response[9] == 0xf7u);
+                return response[8];
+            };
 
-            std::printf("MASTER-VELOCITY-REQUEST address=00 00 0B responseBytes=%zu:",
-                        response.size());
-            for (const auto byte : response)
-                std::printf(" %02X", static_cast<unsigned>(byte));
-            std::printf("\n");
+            const auto writeMasterVelocityCurve = [&](std::uint8_t value) {
+                const std::array<std::uint8_t, 10> dump{{
+                    0xf0u, 0x3fu, 0x00u, 0x22u, 0x44u,
+                    0x00u, 0x00u, 0x0bu, value, 0xf7u
+                }};
+                (void) transactSysEx(dump.data(), dump.size(), false);
+            };
 
-            assert(response.size() == 10u);
-            assert(response[0] == 0xf0u && response[1] == 0x3fu &&
-                   response[2] == 0x00u && response[3] == 0x22u &&
-                   response[4] == 0x44u && response[5] == 0x00u &&
-                   response[6] == 0x00u && response[7] == 0x0bu &&
-                   response[8] <= 0x07u && response[9] == 0xf7u);
-            std::printf("MASTER-VELOCITY-RAW=%02X (read from IC4 SysEx response)\\n",
-                        static_cast<unsigned>(response[8]));
+            const auto factoryDefaultCurve = readMasterVelocityCurve();
+            std::printf("MASTER-VELOCITY-FACTORY-DEFAULT=%02X\\n",
+                        static_cast<unsigned>(factoryDefaultCurve));
+            assert(factoryDefaultCurve == 0u);
+
+            writeMasterVelocityCurve(7u); // Fix
+            const auto fixReadback = readMasterVelocityCurve();
+            std::printf("MASTER-VELOCITY-FIX-READBACK=%02X\\n",
+                        static_cast<unsigned>(fixReadback));
+            assert(fixReadback == 7u);
+
+            writeMasterVelocityCurve(factoryDefaultCurve);
+            const auto restoredReadback = readMasterVelocityCurve();
+            std::printf("MASTER-VELOCITY-RESTORED=%02X\\n",
+                        static_cast<unsigned>(restoredReadback));
+            assert(restoredReadback == factoryDefaultCurve);
         }
+
     }
 
 
