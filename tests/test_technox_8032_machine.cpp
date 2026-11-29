@@ -7386,6 +7386,9 @@ int main(int argc, char** argv) {
                 std::uint8_t discarded = 0;
                 while (firmwareMachine.takeAciaTransmitByte(discarded)) {}
                 const auto startCycle = firmwareMachine.elapsedMachineCycles();
+                const auto receiveReadsBefore = firmwareMachine.aciaReceiveReadCount();
+                const auto validReceiveReadsBefore = firmwareMachine.aciaValidReceiveReadCount();
+                const auto pcBefore = firmwareMachine.cpu().registers().pc;
                 assert(firmwareMachine.scheduleAciaMidiBytes(bytes, size, startCycle));
 
                 std::vector<std::uint8_t> transmittedBytes;
@@ -7417,6 +7420,18 @@ int main(int argc, char** argv) {
                 for (const auto byte : transmittedBytes)
                     std::fprintf(stderr, " %02X", static_cast<unsigned>(byte));
                 std::fprintf(stderr, "\n");
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-SYSEX] endPC=%04X startPC=%04X rxReads=+%llu validRx=+%llu pending=%zu lastRx=%02X elapsed=%llu\n",
+                    static_cast<unsigned>(firmwareMachine.cpu().registers().pc),
+                    static_cast<unsigned>(pcBefore),
+                    static_cast<unsigned long long>(
+                        firmwareMachine.aciaReceiveReadCount() - receiveReadsBefore),
+                    static_cast<unsigned long long>(
+                        firmwareMachine.aciaValidReceiveReadCount() - validReceiveReadsBefore),
+                    firmwareMachine.scheduledAciaPendingCount(),
+                    static_cast<unsigned>(firmwareMachine.lastAciaReceiveRead()),
+                    static_cast<unsigned long long>(
+                        firmwareMachine.elapsedMachineCycles() - startCycle));
                 return transmittedBytes;
             };
 
