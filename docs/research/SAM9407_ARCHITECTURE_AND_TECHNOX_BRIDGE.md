@@ -59,6 +59,12 @@ The optional external `technox-sam9407-map-v1` JSON map now accepts `key_low`, `
 
 This is generic sample-bank playback infrastructure only. It does not infer key zones from IC51 command streams, establish the factory sample map, or prove the physical TechnoX DSP identity. The actual factory region/address map remains unavailable.
 
+## Independent sample layers per voice
+
+The external sample-map format now accepts an optional integer `layer` from 0 through 3. Each selected layer has its own sample address, root note/tuning, rate, gain/pan, loop mode and playback phase. A voice renders all matching layers and sums their outputs. Within each layer, the same key/velocity region-selection rule chooses the most specific matching entry. Omitting `layer` keeps legacy maps on layer 0.
+
+This is generic layered-sample playback infrastructure. It is compatible with the broad idea in secondary TechnoX descriptions that a sound may use more than one sample source, but no factory IC51 record has yet been proven to mean one of these layers. The exact number, routing, tuning and gain rules of factory sources remain unknown; do not infer them from this candidate map.
+
 ## Architecture-level implementation boundary
 
 The implementation should be separated into independent components:
