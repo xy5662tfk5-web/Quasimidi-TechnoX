@@ -93,7 +93,8 @@ def build_sample_bank(input_directory: Path,
                       start_program: int = 0,
                       root_note: int = 60,
                       gain: int = 127,
-                      pan: int = 64) -> dict:
+                      pan: int = 64,
+                      manifest_file: Path = None) -> dict:
     if not input_directory.is_dir():
         raise SampleBankBuildError("input directory does not exist: {}".format(input_directory))
     if not 0 <= bank <= 255 or not 0 <= start_program <= 255:
@@ -101,15 +102,159 @@ def build_sample_bank(input_directory: Path,
     if not 0 <= root_note <= 127 or not 0 <= gain <= 127 or not 0 <= pan <= 127:
         raise SampleBankBuildError("root-note, gain and pan must be in 0..127")
 
-    wav_files = sorted(
-        (p for p in input_directory.iterdir()
-         if p.is_file() and p.suffix.lower() == ".wav"),
-        key=lambda p: (p.name.casefold(), p.name),
-    )
-    if not wav_files:
-        raise SampleBankBuildError("no WAV files found")
-    if len(wav_files) > MAX_PROGRAMS_PER_BANK - start_program:
-        raise SampleBankBuildError("WAV files do not fit in the selected 256-program bank")
+    specs = []
+    if manifest_file is None:
+        wav_files = sorted(
+            (p for p in input_directory.iterdir()
+             if p.is_file() and p.suffix.lower() == ".wav"),
+            key=lambda p: (p.name.casefold(), p.name),
+        )
+        if not wav_files:
+            raise SampleBankBuildError("no WAV files found")
+        if len(wav_files) > MAX_PROGRAMS_PER_BANK - start_program:
+            raise SampleBankBuildError(
+                "WAV files do not fit in the selected 256-program bank"
+            )
+        for index, wav_path in enumerate(wav_files):
+            specs.append({
+                "path": wav_path.resolve(),
+                "bank": bank,
+                "program": start_program + index,
+                "layer": 0,
+                "key_low": 0,
+                "key_high": 127,
+                "velocity_low": 0,
+                "velocity_high": 127,
+                "root_note": root_note,
+                "tune_cents": 0,
+                "gain": gain,
+                "pan": pan,
+                "loop_mode": "one_shot",
+                "loop_start_frame": 0,
+                "loop_end_frame": 0,
+            })
+    else:
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise SampleBankBuildError(
+                "cannot read sample manifest {}: {}".format(manifest_file, exc)
+            )
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("entries"), list):
+            raise SampleBankBuildError("manifest must contain an entries array")
+        if manifest.get("format", "technox-sample-map-manifest-v1") != \
+                "technox-sample-map-manifest-v1":
+            raise SampleBankBuildError("unsupported manifest format")
+        raw_entries = manifest["entries"]
+        if not raw_entries:
+            raise SampleBankBuildError("manifest entries array is empty")
+        if len(raw_entries) > 2048:
+            raise SampleBankBuildError("manifest has more than 2048 entries")
+
+        root = input_directory.resolve()
+
+        def read_int(item, key, default=None):
+            value = item.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise SampleBankBuildError(
+                    "manifest entry {} field {} must be an integer".format(
+                        len(specs), key
+                    )
+                )
+            return value
+
+        for index, item in enumerate(raw_entries):
+            if not isinstance(item, dict):
+                raise SampleBankBuildError(
+                    "manifest entry {} must be an object".format(index)
+                )
+            filename = item.get("file")
+            if not isinstance(filename, str) or not filename:
+                raise SampleBankBuildError(
+                    "manifest entry {} requires a file name".format(index)
+                )
+            relative = Path(filename)
+            if relative.is_absolute():
+                raise SampleBankBuildError(
+                    "manifest entry {} file must be relative to the input directory".format(index)
+                )
+            wav_path = (root / relative).resolve()
+            try:
+                wav_path.relative_to(root)
+            except ValueError:
+                raise SampleBankBuildError(
+                    "manifest entry {} file escapes the input directory".format(index)
+                )
+            if not wav_path.is_file() or wav_path.suffix.lower() != ".wav":
+                raise SampleBankBuildError(
+                    "manifest entry {} does not reference an existing WAV file".format(index)
+                )
+
+            entry = {
+                "path": wav_path,
+                "bank": read_int(item, "bank"),
+                "program": read_int(item, "program"),
+                "layer": read_int(item, "layer", 0),
+                "key_low": read_int(item, "key_low", 0),
+                "key_high": read_int(item, "key_high", 127),
+                "velocity_low": read_int(item, "velocity_low", 0),
+                "velocity_high": read_int(item, "velocity_high", 127),
+                "root_note": read_int(item, "root_note", 60),
+                "tune_cents": read_int(item, "tune_cents", 0),
+                "gain": read_int(item, "gain", 127),
+                "pan": read_int(item, "pan", 64),
+                "loop_mode": item.get("loop_mode", "one_shot"),
+                "loop_start_frame": read_int(item, "loop_start_frame", 0),
+                "loop_end_frame": read_int(item, "loop_end_frame", 0),
+            }
+            if not 0 <= entry["bank"] <= 255 or not 0 <= entry["program"] <= 255:
+                raise SampleBankBuildError(
+                    "manifest entry {} bank/program must be in 0..255".format(index)
+                )
+            if not 0 <= entry["layer"] < 4:
+                raise SampleBankBuildError(
+                    "manifest entry {} layer must be in 0..3".format(index)
+                )
+            if not (0 <= entry["key_low"] <= entry["key_high"] <= 127):
+                raise SampleBankBuildError(
+                    "manifest entry {} has invalid key range".format(index)
+                )
+            if not (0 <= entry["velocity_low"] <= entry["velocity_high"] <= 127):
+                raise SampleBankBuildError(
+                    "manifest entry {} has invalid velocity range".format(index)
+                )
+            if not 0 <= entry["root_note"] <= 127:
+                raise SampleBankBuildError(
+                    "manifest entry {} root_note must be in 0..127".format(index)
+                )
+            if not -1200 <= entry["tune_cents"] <= 1200:
+                raise SampleBankBuildError(
+                    "manifest entry {} tune_cents must be in -1200..1200".format(index)
+                )
+            if not 0 <= entry["gain"] <= 127 or not 0 <= entry["pan"] <= 127:
+                raise SampleBankBuildError(
+                    "manifest entry {} gain/pan must be in 0..127".format(index)
+                )
+            if entry["loop_mode"] not in ("one_shot", "forward", "alternating"):
+                raise SampleBankBuildError(
+                    "manifest entry {} has unsupported loop_mode".format(index)
+                )
+            specs.append(entry)
+
+        # A region is unique within one bank/program/layer. Disallow duplicates
+        # here rather than silently letting the runtime replace one entry.
+        identities = set()
+        for index, entry in enumerate(specs):
+            identity = (
+                entry["bank"], entry["program"], entry["layer"],
+                entry["key_low"], entry["key_high"],
+                entry["velocity_low"], entry["velocity_high"],
+            )
+            if identity in identities:
+                raise SampleBankBuildError(
+                    "manifest contains duplicate bank/program/layer region at entry {}".format(index)
+                )
+            identities.add(identity)
 
     waveform_output.parent.mkdir(parents=True, exist_ok=True)
     map_output.parent.mkdir(parents=True, exist_ok=True)
@@ -117,31 +262,66 @@ def build_sample_bank(input_directory: Path,
     map_temp = map_output.with_name(map_output.name + ".tmp")
     entries = []
     next_word = 0
+    sample_cache = {}
     try:
         with waveform_temp.open("wb") as raw_file:
-            for index, wav_path in enumerate(wav_files):
-                sample_rate, samples = read_wav_as_mono_i16(wav_path)
-                end_word = next_word + len(samples)
-                if end_word > MAX_WORD_COUNT:
-                    raise SampleBankBuildError(
-                        "25-bit word-address space exceeded at {}".format(wav_path.name)
+            for index, spec in enumerate(specs):
+                wav_path = spec["path"]
+                cache_key = str(wav_path)
+                cached = sample_cache.get(cache_key)
+                if cached is None:
+                    sample_rate, samples = read_wav_as_mono_i16(wav_path)
+                    start_word = next_word
+                    end_word = start_word + len(samples)
+                    if end_word > MAX_WORD_COUNT:
+                        raise SampleBankBuildError(
+                            "25-bit word-address space exceeded at {}".format(wav_path.name)
+                        )
+                    raw_file.write(struct.pack("<{}h".format(len(samples)), *samples))
+                    sample_cache[cache_key] = (
+                        sample_rate, start_word, end_word, len(samples)
                     )
-                raw_file.write(struct.pack("<{}h".format(len(samples)), *samples))
+                    next_word = end_word
+                else:
+                    sample_rate, start_word, end_word, frame_count = cached
+
+                loop_mode = spec["loop_mode"]
+                if loop_mode == "one_shot":
+                    loop_start_word = 0
+                    loop_end_word = 0
+                else:
+                    loop_start_frame = spec["loop_start_frame"]
+                    loop_end_frame = spec["loop_end_frame"]
+                    if loop_end_frame == 0:
+                        loop_end_frame = frame_count
+                    if not (0 <= loop_start_frame < loop_end_frame <= frame_count):
+                        raise SampleBankBuildError(
+                            "manifest entry {} has invalid loop frame bounds".format(index)
+                        )
+                    loop_start_word = start_word + loop_start_frame
+                    loop_end_word = start_word + loop_end_frame
+
                 entries.append({
-                    "bank": bank,
-                    "program": start_program + index,
-                    "start_word": next_word,
+                    "bank": spec["bank"],
+                    "program": spec["program"],
+                    "layer": spec["layer"],
+                    "key_low": spec["key_low"],
+                    "key_high": spec["key_high"],
+                    "velocity_low": spec["velocity_low"],
+                    "velocity_high": spec["velocity_high"],
+                    "start_word": start_word,
                     "end_word": end_word,
+                    "loop_start_word": loop_start_word,
+                    "loop_end_word": loop_end_word,
                     "sample_rate": sample_rate,
-                    "root_note": root_note,
-                    "tune_cents": 0,
-                    "gain": gain,
-                    "pan": pan,
+                    "root_note": spec["root_note"],
+                    "tune_cents": spec["tune_cents"],
+                    "gain": spec["gain"],
+                    "pan": spec["pan"],
                     "byte_order": "little_endian",
-                    "loop_mode": "one_shot",
+                    "loop_mode": loop_mode,
                     "source_name": wav_path.name,
                 })
-                next_word = end_word
 
         with map_temp.open("w", encoding="utf-8", newline="\n") as map_file:
             json.dump({
@@ -162,11 +342,11 @@ def build_sample_bank(input_directory: Path,
 
     return {
         "sample_count": len(entries),
+        "unique_waveform_count": len(sample_cache),
         "word_count": next_word,
         "byte_count": next_word * 2,
         "entries": entries,
     }
-
 
 def main(argv: Sequence[str] = None) -> int:
     parser = argparse.ArgumentParser(
@@ -180,11 +360,16 @@ def main(argv: Sequence[str] = None) -> int:
     parser.add_argument("--root-note", type=int, default=60)
     parser.add_argument("--gain", type=int, default=127)
     parser.add_argument("--pan", type=int, default=64)
+    parser.add_argument(
+        "--manifest", type=Path,
+        help="optional JSON map manifest for layered/key/velocity zones"
+    )
     args = parser.parse_args(argv)
     try:
         report = build_sample_bank(
             args.input_directory, args.waveform_out, args.map_out,
-            args.bank, args.start_program, args.root_note, args.gain, args.pan
+            args.bank, args.start_program, args.root_note, args.gain, args.pan,
+            args.manifest
         )
     except (OSError, SampleBankBuildError, struct.error) as exc:
         print("Sample-bank build failed: {}".format(exc), file=sys.stderr)
