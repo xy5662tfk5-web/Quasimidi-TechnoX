@@ -65,6 +65,53 @@ The external sample-map format now accepts an optional integer `layer` from 0 th
 
 This is generic layered-sample playback infrastructure. It is compatible with the broad idea in secondary TechnoX descriptions that a sound may use more than one sample source, but no factory IC51 record has yet been proven to mean one of these layers. The exact number, routing, tuning and gain rules of factory sources remain unknown; do not infer them from this candidate map.
 
+## Manifest-driven external sample-bank builder
+
+For test/reference WAVs, `tools/build_sam9407_sample_bank.py` accepts `--manifest layers.json`. Each manifest entry names a WAV file relative to the capture directory and supplies its bank/program plus optional layer, key range, velocity range, root note, tune, gain, pan and loop metadata. Layer IDs are 0–3. The builder packs a source WAV only once even when several zones reference it, then emits the same `technox-sam9407-map-v1` JSON accepted by the plugin.
+
+Example manifest:
+
+```json
+{
+  "format": "technox-sample-map-manifest-v1",
+  "entries": [
+    {
+      "file": "Soft.wav",
+      "bank": 1,
+      "program": 4,
+      "layer": 0,
+      "key_low": 0,
+      "key_high": 127,
+      "velocity_low": 0,
+      "velocity_high": 79,
+      "root_note": 60
+    },
+    {
+      "file": "Hard.wav",
+      "bank": 1,
+      "program": 4,
+      "layer": 1,
+      "key_low": 0,
+      "key_high": 127,
+      "velocity_low": 80,
+      "velocity_high": 127,
+      "root_note": 60
+    }
+  ]
+}
+```
+
+Build with:
+
+```bash
+python3 tools/build_sam9407_sample_bank.py captures \
+  --manifest layers.json \
+  --waveform-out SampleBank/waveforms.raw \
+  --map-out SampleBank/sample_map.json
+```
+
+Manifest paths are constrained to the capture directory, region and layer limits are validated, and identical bank/program/layer/key/velocity regions are rejected. This builder imports user-supplied WAV recordings; it does not unpack IC51 or create a factory TechnoX waveform image.
+
 ## Architecture-level implementation boundary
 
 The implementation should be separated into independent components:
