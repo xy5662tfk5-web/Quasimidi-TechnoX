@@ -4286,6 +4286,79 @@ int main(int argc, char** argv) {
             assert(secondNoteBulkReturnPCs[i] == lowPacket.returnPC);
         }
 
+        // Empirically sweep the documented per-Part Velocity Curve field.
+        // Keep MIDI pitch and velocity fixed; only Part raw parameter 0x11
+        // changes. The external command bytes remain semantically unnamed.
+        struct PartVelocityCurveProbe {
+            std::uint8_t rawCurve = 0;
+            std::uint8_t helperOutput = 0;
+            std::array<std::array<std::uint8_t, 4>, 5> packets{};
+        };
+        constexpr std::array<std::uint8_t, 3> partVelocityCurves{{0u, 7u, 14u}};
+        std::array<PartVelocityCurveProbe, partVelocityCurves.size()>
+            partVelocityCurveResults{};
+        for (std::size_t curveIndex = 0;
+             curveIndex < partVelocityCurves.size(); ++curveIndex) {
+            auto curvePartMessage = temporaryPart1;
+            curvePartMessage[8u +
+                static_cast<std::size_t>(technox::PartParameter::velocityCurve)] =
+                    partVelocityCurves[curveIndex];
+            runRealMidiStage("Set Part velocity curve raw value",
+                             curvePartMessage.data(), curvePartMessage.size());
+
+            firmwareMachine.clearInstructionWatchForTesting();
+            const auto curveNotePacketStart =
+                firmwareMachine.soundCommandPacketCount();
+            runRealMidiStage("Note 64 velocity 100 / Part velocity curve sweep",
+                             secondNoteOn.data(), secondNoteOn.size());
+            const auto curveNotePacketCount =
+                firmwareMachine.soundCommandPacketCount() - curveNotePacketStart;
+            assert(curveNotePacketCount == 549u);
+
+            auto& result = partVelocityCurveResults[curveIndex];
+            result.rawCurve = partVelocityCurves[curveIndex];
+            for (std::size_t packetIndex = 0;
+                 packetIndex < result.packets.size(); ++packetIndex) {
+                result.packets[packetIndex] = firmwareMachine.soundCommandPacketAt(
+                    curveNotePacketStart + packetIndex).bytes;
+            }
+
+            bool foundVelocityHelper = false;
+            for (std::size_t watchIndex = 0;
+                 watchIndex < firmwareMachine.instructionWatchCountForTesting();
+                 ++watchIndex) {
+                const auto& event =
+                    firmwareMachine.instructionWatchAtForTesting(watchIndex);
+                if (event.instructionPC == 0x2027u) {
+                    result.helperOutput = event.accumulator;
+                    foundVelocityHelper = true;
+                }
+            }
+            assert(foundVelocityHelper);
+            assert(result.packets[3][0] == 0x0au);
+            assert(result.packets[3][1] == 0x00u);
+            assert(result.packets[3][3] <= 0x07u);
+            std::printf(
+                "PART-VELOCITY-CURVE raw=%02X helper2027=%02X packet4=%02X %02X %02X %02X\n",
+                static_cast<unsigned>(result.rawCurve),
+                static_cast<unsigned>(result.helperOutput),
+                static_cast<unsigned>(result.packets[3][0]),
+                static_cast<unsigned>(result.packets[3][1]),
+                static_cast<unsigned>(result.packets[3][2]),
+                static_cast<unsigned>(result.packets[3][3]));
+        }
+
+        // Raw zero reproduces the baseline curve setting used for the earlier
+        // velocity 100/50 differential. Do not infer a formula from only the
+        // three anchor points; the other raw values still require a full sweep.
+        assert(partVelocityCurveResults[0].packets[3] == referenceVelocityPackets[3]);
+        auto restoreDefaultCurveMessage = temporaryPart1;
+        restoreDefaultCurveMessage[8u +
+            static_cast<std::size_t>(technox::PartParameter::velocityCurve)] = 0u;
+        runRealMidiStage("Restore Part velocity curve raw value zero",
+                         restoreDefaultCurveMessage.data(),
+                         restoreDefaultCurveMessage.size());
+
         // New-pitch probe: keep Part/program/velocity fixed and change only
         // pitch to 65. Capture the live 09B9 arithmetic inputs, the exact
         // MOVX bytes consumed by 09DA, and the resulting 0A4F writer registers.
