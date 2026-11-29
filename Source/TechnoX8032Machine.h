@@ -673,6 +673,10 @@ public:
         aciaReceiveAcceptedCount_ = 0;
         aciaReceiveOverrunCount_ = 0;
         aciaReceiveModeRejectedCount_ = 0;
+        lastAciaOverrunByte_ = 0;
+        lastAciaOverrunHeldByte_ = 0;
+        lastAciaOverrunPC_ = 0;
+        lastAciaOverrunCycle_ = 0;
         lastAciaReceiveRead_ = 0;
         lastValidAciaReceiveRead_ = 0;
         aciaTransmit_ = 0;
@@ -2011,6 +2015,10 @@ public:
         if ((aciaStatus_ & 0x01u) != 0) {
             aciaStatus_ = static_cast<std::uint8_t>(aciaStatus_ | 0x20u); // overrun
             ++aciaReceiveOverrunCount_;
+            lastAciaOverrunByte_ = value;
+            lastAciaOverrunHeldByte_ = aciaReceive_;
+            lastAciaOverrunPC_ = cpu_.registers().pc;
+            lastAciaOverrunCycle_ = elapsedMachineCycles_;
         } else {
             aciaReceive_ = value;
             ++aciaReceiveAcceptedCount_;
@@ -2074,6 +2082,10 @@ public:
     std::uint64_t aciaReceiveAcceptedCount() const noexcept { return aciaReceiveAcceptedCount_; }
     std::uint64_t aciaReceiveOverrunCount() const noexcept { return aciaReceiveOverrunCount_; }
     std::uint64_t aciaReceiveModeRejectedCount() const noexcept { return aciaReceiveModeRejectedCount_; }
+    std::uint8_t lastAciaOverrunByte() const noexcept { return lastAciaOverrunByte_; }
+    std::uint8_t lastAciaOverrunHeldByte() const noexcept { return lastAciaOverrunHeldByte_; }
+    std::uint16_t lastAciaOverrunPC() const noexcept { return lastAciaOverrunPC_; }
+    std::uint64_t lastAciaOverrunCycle() const noexcept { return lastAciaOverrunCycle_; }
     std::size_t scheduledAciaPendingCount() const noexcept { return scheduledAciaCount_; }
     std::uint8_t lastAciaReceiveRead() const noexcept { return lastAciaReceiveRead_; }
     std::uint8_t lastValidAciaReceiveRead() const noexcept { return lastValidAciaReceiveRead_; }
@@ -2611,6 +2623,10 @@ private:
     std::uint64_t aciaReceiveAcceptedCount_ = 0;
     std::uint64_t aciaReceiveOverrunCount_ = 0;
     std::uint64_t aciaReceiveModeRejectedCount_ = 0;
+    std::uint8_t lastAciaOverrunByte_ = 0;
+    std::uint8_t lastAciaOverrunHeldByte_ = 0;
+    std::uint16_t lastAciaOverrunPC_ = 0;
+    std::uint64_t lastAciaOverrunCycle_ = 0;
     std::uint8_t lastAciaReceiveRead_ = 0;
     std::uint8_t lastValidAciaReceiveRead_ = 0;
     std::uint8_t aciaTransmit_ = 0;
