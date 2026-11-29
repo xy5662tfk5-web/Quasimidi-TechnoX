@@ -7444,6 +7444,12 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(
                         firmwareMachine.aciaReceiveModeRejectedCount() - receiveModeRejectedBefore),
                     size);
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu\\n",
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunByte()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunHeldByte()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunPC()),
+                    static_cast<unsigned long long>(firmwareMachine.lastAciaOverrunCycle()));
                 return transmittedBytes;
             };
 
