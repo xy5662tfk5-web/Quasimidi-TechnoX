@@ -412,6 +412,41 @@ int main() {
     legatoZoneEngine.render(legatoZoneChannels, 2, 1);
     assert(legatoZoneLeft[0] > 0.15f);
 
+    // Independent sample layers within one matching program/region are
+    // mixed by one allocated voice, with separate source addresses.
+    std::array<std::uint8_t, 4> multiLayerPcm{};
+    writeLittleEndian(multiLayerPcm, 0, 8192);
+    writeLittleEndian(multiLayerPcm, 1, 4096);
+    MASSWaveformMemoryView multiLayerMemory;
+    assert(multiLayerMemory.attach(multiLayerPcm.data(), multiLayerPcm.size()));
+    SAM9407VoiceBackend multiLayerBackend;
+    SAM9407SampleMapEntry firstLayer{};
+    firstLayer.bank = 0;
+    firstLayer.program = 0;
+    firstLayer.startWord = 0;
+    firstLayer.endWord = 1;
+    firstLayer.sampleRate = 44100;
+    firstLayer.rootNote = 60;
+    firstLayer.gain = 127;
+    assert(multiLayerBackend.addSampleMapping(firstLayer));
+    auto secondLayer = firstLayer;
+    secondLayer.layer = 1;
+    secondLayer.startWord = 1;
+    secondLayer.endWord = 2;
+    assert(multiLayerBackend.addSampleMapping(secondLayer));
+    assert(multiLayerBackend.sampleMappingCount() == 2);
+    multiLayerBackend.setWaveformMemoryView(&multiLayerMemory);
+    MASSAudioEngine multiLayerEngine(&multiLayerBackend);
+    multiLayerEngine.prepare(44100.0, 8);
+    assert(multiLayerEngine.setPartParameter(0, PartParameter::level, 127));
+    multiLayerEngine.noteOn(0, 1, 60, 127);
+    std::array<float, 2> multiLayerLeft{}, multiLayerRight{};
+    float* multiLayerChannels[] = {multiLayerLeft.data(), multiLayerRight.data()};
+    multiLayerEngine.render(multiLayerChannels, 2, 1);
+    // Two independently-addressed layers sum: 8192 + 4096 signed PCM units.
+    assert(multiLayerLeft[0] > 0.17f);
+    assert(std::isfinite(multiLayerRight[0]));
+
     // An identical region is replaced rather than duplicated.
     SAM9407VoiceBackend replacementBackend;
     SAM9407SampleMapEntry replacement{};
@@ -430,6 +465,10 @@ int main() {
     assert(!replacementBackend.addSampleMapping(replacement));
     replacement.keyHigh = 127;
     replacement.velocityHigh = 128;
+    assert(!replacementBackend.addSampleMapping(replacement));
+    replacement.velocityHigh = 127;
+    replacement.layer = static_cast<std::uint8_t>(
+        SAM9407VoiceBackend::kMaximumLayersPerVoice);
     assert(!replacementBackend.addSampleMapping(replacement));
 
     return 0;
