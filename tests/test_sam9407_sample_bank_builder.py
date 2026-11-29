@@ -112,6 +112,78 @@ class SampleBankBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(SampleBankBuildError, "no frames"):
             read_wav_as_mono_i16(empty)
 
+    def test_manifest_builds_layers_and_reuses_waveform_ranges(self):
+        write_wav(self.source / "Soft.wav", 1, 2, 44100, [1000, 2000])
+        write_wav(self.source / "Hard.wav", 1, 2, 32000, [3000, 4000])
+        manifest = self.root / "layers.json"
+        manifest.write_text(json.dumps({
+            "format": "technox-sample-map-manifest-v1",
+            "entries": [
+                {
+                    "file": "Soft.wav", "bank": 1, "program": 4, "layer": 0,
+                    "key_low": 0, "key_high": 127,
+                    "velocity_low": 0, "velocity_high": 79,
+                    "root_note": 60,
+                },
+                {
+                    "file": "Soft.wav", "bank": 1, "program": 4, "layer": 0,
+                    "key_low": 0, "key_high": 127,
+                    "velocity_low": 80, "velocity_high": 127,
+                    "root_note": 60,
+                },
+                {
+                    "file": "Hard.wav", "bank": 1, "program": 4, "layer": 1,
+                    "key_low": 0, "key_high": 127,
+                    "velocity_low": 0, "velocity_high": 127,
+                    "root_note": 60,
+                },
+            ],
+        }), encoding="utf-8")
+
+        report = build_sample_bank(
+            self.source, self.raw, self.mapping, manifest_file=manifest
+        )
+        self.assertEqual(report["sample_count"], 3)
+        self.assertEqual(report["unique_waveform_count"], 2)
+        self.assertEqual(report["word_count"], 4)
+        self.assertEqual(struct.unpack("<4h", self.raw.read_bytes()),
+                         (1000, 2000, 3000, 4000))
+        entries = json.loads(self.mapping.read_text(encoding="utf-8"))["entries"]
+        self.assertEqual([entry["layer"] for entry in entries], [0, 0, 1])
+        self.assertEqual(entries[0]["start_word"], 0)
+        self.assertEqual(entries[1]["start_word"], 0)
+        self.assertEqual(entries[0]["end_word"], 2)
+        self.assertEqual(entries[2]["start_word"], 2)
+        self.assertEqual(entries[2]["sample_rate"], 32000)
+        self.assertEqual(entries[1]["velocity_low"], 80)
+
+    def test_manifest_rejects_path_escape(self):
+        manifest = self.root / "escape.json"
+        manifest.write_text(json.dumps({
+            "entries": [{
+                "file": "../outside.wav", "bank": 0, "program": 0
+            }]
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(SampleBankBuildError, "escapes the input directory"):
+            build_sample_bank(
+                self.source, self.raw, self.mapping, manifest_file=manifest
+            )
+        self.assertFalse(self.raw.exists())
+        self.assertFalse(self.mapping.exists())
+
+    def test_manifest_rejects_layer_outside_supported_range(self):
+        write_wav(self.source / "one.wav", 1, 2, 44100, [1000])
+        manifest = self.root / "invalid-layer.json"
+        manifest.write_text(json.dumps({
+            "entries": [{
+                "file": "one.wav", "bank": 0, "program": 0, "layer": 4
+            }]
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(SampleBankBuildError, "layer must be in 0..3"):
+            build_sample_bank(
+                self.source, self.raw, self.mapping, manifest_file=manifest
+            )
+
     def test_cli_outputs_waveform_and_map_pair(self):
         write_wav(self.source / "Hit.wav", 1, 2, 44100, [1, -1])
         script = Path(__file__).resolve().parents[1] / "tools" / "build_sam9407_sample_bank.py"
