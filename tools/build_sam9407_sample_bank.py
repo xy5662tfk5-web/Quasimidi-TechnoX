@@ -6,6 +6,7 @@ This imports audio captures; it does not decode the internal TechnoX waveform RO
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import struct
@@ -323,9 +324,18 @@ def build_sample_bank(input_directory: Path,
                     "source_name": wav_path.name,
                 })
 
+        waveform_digest = hashlib.sha256()
+        with waveform_temp.open("rb") as raw_file:
+            for chunk in iter(lambda: raw_file.read(1024 * 1024), b""):
+                waveform_digest.update(chunk)
+        waveform_byte_count = waveform_temp.stat().st_size
+        waveform_sha256 = waveform_digest.hexdigest()
+
         with map_temp.open("w", encoding="utf-8", newline="\n") as map_file:
             json.dump({
                 "format": "technox-sam9407-map-v1",
+                "waveform_byte_count": waveform_byte_count,
+                "waveform_sha256": waveform_sha256,
                 "entries": entries,
             }, map_file, ensure_ascii=False, indent=2)
             map_file.write("\n")
@@ -345,6 +355,7 @@ def build_sample_bank(input_directory: Path,
         "unique_waveform_count": len(sample_cache),
         "word_count": next_word,
         "byte_count": next_word * 2,
+        "waveform_sha256": waveform_sha256,
         "entries": entries,
     }
 
