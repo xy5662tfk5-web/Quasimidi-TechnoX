@@ -14,7 +14,7 @@ A JUCE-based Intel-Mac-oriented reconstruction and reverse-engineering project f
 - Byte-exact reconstruction of the 16-KiB C000–FFFF memory image produced by the IC4/IC51 startup transfer.
 - Firmware arithmetic models for the recovered lookup tables, 0x1848 fixed-point helper, 0x1EDD parameter path and subsequent slot/modulation coefficient stages.
 - A 21-slot voice manager, 16-Part parameter state, Performance/Common and drum stores, MIDI CC/RPN/NRPN routing, and a modulation-matrix framework.
-- An interchangeable `IMASSVoiceBackend` interface with the SAM9407-oriented `SAM9407VoiceBackend` selected by the plugin processor. It supports mapped 16-bit sample playback, pitch stepping, interpolation and one-shot/forward/alternating loops through a 25-bit word-address memory bus. This is a candidate playback model, not a confirmed TechnoX chip implementation.
+- An interchangeable `IMASSVoiceBackend` interface with the SAM9407-oriented `SAM9407VoiceBackend` selected by the plugin processor. It supports mapped 16-bit sample playback, independent sample layers, key/velocity zones, pitch stepping, interpolation and one-shot/forward/alternating loops through a 25-bit word-address memory bus. This is a candidate playback model, not a confirmed TechnoX chip implementation.
 
 The firmware/MIDI regression now also isolates Note On, Note Off, velocity changes, IC51-to-FF10 resource transfers and the four-byte command traffic at XDATA 0x8000–0x8003. See the current verified checkpoint in [`research/ORIGINAL_AUDIO_ENGINE_STATUS.md`](research/ORIGINAL_AUDIO_ENGINE_STATUS.md).
 
