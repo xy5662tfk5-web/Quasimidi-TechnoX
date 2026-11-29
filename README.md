@@ -22,7 +22,7 @@ The firmware/MIDI regression now also isolates Note On, Note Off, velocity chang
 
 **The original TechnoX audio engine is not complete.** The plugin now selects a SAM9407-oriented sample backend, but SAM9407 remains an unverified hardware candidate. The backend produces audio only when both a waveform-memory image and a matching explicit bank/program sample map are loaded; no factory TechnoX waveform image or factory sample map is currently bundled. The external sound processor behind IC4's command interface is unconfirmed, and IC51 resource commands are not yet decoded into waveform addresses. The authentic sample codec/address map, original voice algorithms, exact filter/envelope behaviour and original FX DSP remain open.
 
-The reconstructed 16-KiB C000–FFFF startup image is verified memory plumbing; it must not be mistaken for a complete PCM/sample library. The April 1995 *The Mix* review reports a 6 MB sample memory, while later online listings say 64 MB; the fitted capacity is unverified and no complete sample-bank dump is available in the project. SAM9407 remains an unverified candidate, not a confirmed chip identification.
+The reconstructed 16-KiB C000–FFFF startup image is verified memory plumbing; it must not be mistaken for a complete PCM/sample library. Two contemporary trade sources (*Sound On Sound*, January 1995 and *The Mix*, April 1995) report an approximately 6 MB sample ROM/memory, while later online listings say 64 MB. The exact fitted capacity, chip layout and complete waveform dump remain unverified. SAM9407 remains an unverified candidate, not a confirmed chip identification.
 
 ## Build on Intel macOS
 
@@ -48,7 +48,7 @@ The dependency-free C++17 test targets cover the MCS-51 core, TechnoX 8032 bus/f
 - `Source/MASSResourceROM.h` — IC51 directories, descriptors, streams and arithmetic/resource models.
 - `Source/MASSAudioEngine.h`, `Source/MASSVoiceManager.h`, `Source/SAM9407VoiceBackend.h` and `Source/SAM9407ExternalMemoryBus.h` — audio framework and candidate sample-playback backend. `BasicMASSVoiceBackend.h` remains a diagnostic test oscillator.
 - `Source/MASSWaveformMemoryView.h` — immutable bounds-checked view for a separately acquired raw waveform-memory image; `PluginProcessor` can map a dump read-only, without assuming codec or sample semantics.
-- `Source/SAM9407VoiceBackend.h` — candidate 16-bit sample renderer with optional per-program key/velocity zones; these generic external-map regions are not decoded factory IC51 zones.
+- `Source/SAM9407VoiceBackend.h` — candidate 16-bit sample renderer with four independent layers per voice, per-layer key/velocity zones and waveform-image bounds validation; these external-map regions are not decoded factory IC51 zones.
 - `tools/build_sam9407_sample_bank.py --manifest` — import external WAV references using key/velocity regions and up to four independent layers; not a factory ROM decoder.
 - `research/ORIGINAL_AUDIO_ENGINE_STATUS.md` — verified progress, evidence boundaries and next reverse-engineering steps.
 - `research/FINALIZATION_PLAN.md` — short path to one verified waveform, the original voice renderer and Intel release validation.
