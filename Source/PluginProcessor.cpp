@@ -4,6 +4,8 @@
 #include "TechnoXPanelControlMap.h"
 #include "BinaryData.h"
 
+#include <cmath>
+
 namespace {
 constexpr int kStateMagicV1 = 0x54584E50; // TXNP
 constexpr int kStateMagicV2 = 0x54584E32; // TXN2: Part values + MIDI channels
@@ -223,9 +225,28 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
                           const char* key, std::int64_t& destination) -> bool
     {
         const auto value = object.getProperty(juce::Identifier(key));
-        if (!value.isInt() && !value.isInt64() && !value.isDouble())
+        if (value.isInt()) {
+            destination = static_cast<std::int64_t>(static_cast<int>(value));
+            return true;
+        }
+        if (value.isInt64()) {
+            destination = static_cast<std::int64_t>(value);
+            return true;
+        }
+        if (!value.isDouble())
             return false;
-        destination = static_cast<std::int64_t>(value);
+
+        const double number = static_cast<double>(value);
+        // A JSON number used as an address/range field must be an exact,
+        // finite integer. The upper bound is exclusive because 2^63 is the
+        // first double outside the signed 64-bit range.
+        constexpr double kInt64Minimum = -9223372036854775808.0;
+        constexpr double kInt64MaximumExclusive = 9223372036854775808.0;
+        if (!std::isfinite(number) || std::trunc(number) != number ||
+            number < kInt64Minimum || number >= kInt64MaximumExclusive)
+            return false;
+
+        destination = static_cast<std::int64_t>(number);
         return true;
     };
 
