@@ -49,3 +49,9 @@ Publicly shared 94-hit Technox WAV collections are recorded audio references, no
 ## Practical stopping rule
 
 The next major milestone is **one verified factory waveform sounding from a factory program**, not more isolated address documentation or cosmetic work. Without raw waveform memory and a proven bridge/map, the project can be packaged as a strong firmware/resource research build, but must not be called an authentic TechnoX sound emulator.
+
+## Current renderer extension
+
+The candidate external map now supports four independently-rendered layers per voice. Each layer selects its own best key/velocity region and carries its own source range, tuning, rate, loop and gain/pan. The layers are summed into one allocated voice, and all are released/rebound together on Note Off and mono/legato retarget. Legacy maps that omit `layer` continue to use only layer 0.
+
+This is still generic sample-map infrastructure. Do not translate the secondary 'multiple samples per sound' descriptions into factory layers without a real IC51-to-waveform trace.
