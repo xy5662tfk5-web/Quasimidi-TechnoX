@@ -677,6 +677,12 @@ public:
         lastAciaOverrunHeldByte_ = 0;
         lastAciaOverrunPC_ = 0;
         lastAciaOverrunCycle_ = 0;
+        lastAciaOverrunIE_ = 0;
+        lastAciaOverrunIP_ = 0;
+        lastAciaOverrunTCON_ = 0;
+        lastAciaOverrunSCON_ = 0;
+        lastAciaOverrunControl_ = 0;
+        lastAciaOverrunInterruptDepth_ = 0;
         lastAciaReceiveRead_ = 0;
         lastValidAciaReceiveRead_ = 0;
         aciaTransmit_ = 0;
@@ -2019,6 +2025,12 @@ public:
             lastAciaOverrunHeldByte_ = aciaReceive_;
             lastAciaOverrunPC_ = cpu_.registers().pc;
             lastAciaOverrunCycle_ = elapsedMachineCycles_;
+            lastAciaOverrunIE_ = readInternal(0xa8u);
+            lastAciaOverrunIP_ = readInternal(0xb8u);
+            lastAciaOverrunTCON_ = readInternal(0x88u);
+            lastAciaOverrunSCON_ = readInternal(0x98u);
+            lastAciaOverrunControl_ = aciaControl_;
+            lastAciaOverrunInterruptDepth_ = cpu_.interruptDepthForTesting();
         } else {
             aciaReceive_ = value;
             ++aciaReceiveAcceptedCount_;
@@ -2086,6 +2098,12 @@ public:
     std::uint8_t lastAciaOverrunHeldByte() const noexcept { return lastAciaOverrunHeldByte_; }
     std::uint16_t lastAciaOverrunPC() const noexcept { return lastAciaOverrunPC_; }
     std::uint64_t lastAciaOverrunCycle() const noexcept { return lastAciaOverrunCycle_; }
+    std::uint8_t lastAciaOverrunIE() const noexcept { return lastAciaOverrunIE_; }
+    std::uint8_t lastAciaOverrunIP() const noexcept { return lastAciaOverrunIP_; }
+    std::uint8_t lastAciaOverrunTCON() const noexcept { return lastAciaOverrunTCON_; }
+    std::uint8_t lastAciaOverrunSCON() const noexcept { return lastAciaOverrunSCON_; }
+    std::uint8_t lastAciaOverrunControl() const noexcept { return lastAciaOverrunControl_; }
+    std::uint8_t lastAciaOverrunInterruptDepth() const noexcept { return lastAciaOverrunInterruptDepth_; }
     std::size_t scheduledAciaPendingCount() const noexcept { return scheduledAciaCount_; }
     std::uint8_t lastAciaReceiveRead() const noexcept { return lastAciaReceiveRead_; }
     std::uint8_t lastValidAciaReceiveRead() const noexcept { return lastValidAciaReceiveRead_; }
@@ -2627,6 +2645,12 @@ private:
     std::uint8_t lastAciaOverrunHeldByte_ = 0;
     std::uint16_t lastAciaOverrunPC_ = 0;
     std::uint64_t lastAciaOverrunCycle_ = 0;
+    std::uint8_t lastAciaOverrunIE_ = 0;
+    std::uint8_t lastAciaOverrunIP_ = 0;
+    std::uint8_t lastAciaOverrunTCON_ = 0;
+    std::uint8_t lastAciaOverrunSCON_ = 0;
+    std::uint8_t lastAciaOverrunControl_ = 0;
+    std::uint8_t lastAciaOverrunInterruptDepth_ = 0;
     std::uint8_t lastAciaReceiveRead_ = 0;
     std::uint8_t lastValidAciaReceiveRead_ = 0;
     std::uint8_t aciaTransmit_ = 0;
