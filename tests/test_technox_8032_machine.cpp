@@ -7410,20 +7410,29 @@ int main(int argc, char** argv) {
                 while (firmwareMachine.takeAciaTransmitByte(trailing))
                     transmittedBytes.push_back(trailing);
                 assert(!firmwareMachine.cpuFaulted());
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-SYSEX] tx opcode=%02X inputBytes=%zu wait=%u outputBytes=%zu:",
+                    size > 4u ? static_cast<unsigned>(bytes[4]) : 0u,
+                    size, static_cast<unsigned>(waitForReply), transmittedBytes.size());
+                for (const auto byte : transmittedBytes)
+                    std::fprintf(stderr, " %02X", static_cast<unsigned>(byte));
+                std::fprintf(stderr, "\n");
                 return transmittedBytes;
             };
 
-            const auto readMasterVelocityCurve = [&]() -> std::uint8_t {
+            const auto readMasterVelocityCurve = [&](const char* stage) -> std::uint8_t {
                 const std::array<std::uint8_t, 11> request{{
                     0xf0u, 0x3fu, 0x00u, 0x22u, 0x52u,
                     0x00u, 0x00u, 0x0bu, 0x00u, 0x01u, 0xf7u
                 }};
                 const auto response = transactSysEx(
                     request.data(), request.size(), true);
-                std::printf("MASTER-VELOCITY-REQUEST response:");
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-SYSEX] stage=%s responseBytes=%zu:",
+                    stage, response.size());
                 for (const auto byte : response)
-                    std::printf(" %02X", static_cast<unsigned>(byte));
-                std::printf("\n");
+                    std::fprintf(stderr, " %02X", static_cast<unsigned>(byte));
+                std::fprintf(stderr, "\n");
                 assert(response.size() == 10u);
                 assert(response[0] == 0xf0u && response[1] == 0x3fu &&
                        response[2] == 0x00u && response[3] == 0x22u &&
@@ -7438,22 +7447,28 @@ int main(int argc, char** argv) {
                     0xf0u, 0x3fu, 0x00u, 0x22u, 0x44u,
                     0x00u, 0x00u, 0x0bu, value, 0xf7u
                 }};
-                (void) transactSysEx(dump.data(), dump.size(), false);
+                const auto output = transactSysEx(dump.data(), dump.size(), false);
+                std::fprintf(stderr,
+                    "[MASTER-VELOCITY-SYSEX] writeRaw=%02X txBytes=%zu:",
+                    static_cast<unsigned>(value), output.size());
+                for (const auto byte : output)
+                    std::fprintf(stderr, " %02X", static_cast<unsigned>(byte));
+                std::fprintf(stderr, "\n");
             };
 
-            const auto factoryDefaultCurve = readMasterVelocityCurve();
+            const auto factoryDefaultCurve = readMasterVelocityCurve("factory-default");
             std::printf("MASTER-VELOCITY-FACTORY-DEFAULT=%02X\n",
                         static_cast<unsigned>(factoryDefaultCurve));
             assert(factoryDefaultCurve == 0u);
 
             writeMasterVelocityCurve(7u); // Fix
-            const auto fixReadback = readMasterVelocityCurve();
+            const auto fixReadback = readMasterVelocityCurve("after-fix-write");
             std::printf("MASTER-VELOCITY-FIX-READBACK=%02X\n",
                         static_cast<unsigned>(fixReadback));
             assert(fixReadback == 7u);
 
             writeMasterVelocityCurve(factoryDefaultCurve);
-            const auto restoredReadback = readMasterVelocityCurve();
+            const auto restoredReadback = readMasterVelocityCurve("after-restore-write");
             std::printf("MASTER-VELOCITY-RESTORED=%02X\n",
                         static_cast<unsigned>(restoredReadback));
             assert(restoredReadback == factoryDefaultCurve);
