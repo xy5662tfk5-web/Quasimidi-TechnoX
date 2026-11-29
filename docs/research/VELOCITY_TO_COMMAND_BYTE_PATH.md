@@ -73,7 +73,7 @@ Each Note On still emitted 549 four-byte SoundHost transactions. The result prov
 
 ## Global Master Velocity Curve: SysEx and voice-command effect confirmed
 
-The owner’s manual documents a separate System parameter at address `00 00 0B`, range `0..7`, for the Master Velocity Curve. It lists the modes `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, and `Fix`. The manual describes `Lin` as unchanged input velocity and `Fix` as identical velocity for every note. Sources: page 28 and the System Address Offset table on page 36 of https://www.bn1studio.co.uk/wp-content/uploads/2022/05/quasimidi-technox_manual.pdf
+The owner’s manual documents a separate System parameter at address `00 00 0B`, range `0..7`, for the Master Velocity Curve. It lists the modes `Lin`, `Lin-`, `Lin+`, `Exp-`, `Ex--`, `Exp+`, `Ex++`, and `Fix`. The manual describes `Lin` as unchanged input velocity and `Fix` as identical velocity for every note. Sources: page 28 and the System Address Offset table on page 36 of https://www.bn1studio.co.uk/wp-content/uploads/2022/05/quasimidi-technox-manual-478196.pdf
 
 The test now performs a real ACIA SysEx round-trip through IC4 firmware v1.05:
 
