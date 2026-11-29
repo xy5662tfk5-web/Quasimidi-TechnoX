@@ -2,7 +2,7 @@
 
 ## What is known
 
-- The contemporaneous *The Mix* review of TechnoX (April 1995) explicitly reports **6 MB of sample memory**. Later online listings report 64 MB, conflicting with this direct review. The actual capacity of the user's unit remains to be confirmed from chip markings and a dump.
+- Two contemporary 1995 trade sources report approximately **6 MB**: *Sound On Sound* (January 1995) describes a “6Mb sample ROM” in its TechnoX announcement, and *The Mix* (April 1995) reports six-megabyte sample memory. Later online listings report 64 MB, but these later figures conflict with the contemporaneous reports and are not supported by an available waveform dump. The actual fitted chip topology and exact byte count remain to be confirmed from board markings and a dump. Sources: [Sound On Sound, January 1995](https://www.worldradiohistory.com/Archive-All-Audio/Sound-on-Sound-UK/1995/Sound-on-Sound-1995-01.pdf), [The Mix, April 1995](https://www.muzines.co.uk/articles/revolt-into-style/12193?theme=2).
 - The currently referenced public MAME TechnoX set listing contains only the IC4 and IC51 firmware ROMs (each 128 KiB); it does not provide a waveform-bank dump ([MAME set listing](https://www.planetemu.net/en/rom/mame-roms-merged/technox)).
 - The project's IC51 stream catalog and the 16-KiB remapped startup-memory image are control/resource evidence. They are **not** a decoded PCM bank.
 - Neither the exact physical memory topology nor the actual sample encoding/address map has been established. SAM9407 remains a candidate until the board marking and host wiring are verified.
