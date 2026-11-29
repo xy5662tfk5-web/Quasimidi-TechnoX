@@ -49,11 +49,14 @@ struct SAM9407SampleMapEntry {
     std::uint8_t pan = 64;
     SAM9407SampleByteOrder byteOrder = SAM9407SampleByteOrder::littleEndian;
     SAM9407LoopMode loopMode = SAM9407LoopMode::oneShot;
+    // Distinct sample sources mixed by one voice; default keeps old maps intact.
+    std::uint8_t layer = 0;
 };
 
 class SAM9407VoiceBackend final : public IMASSVoiceBackend {
 public:
     static constexpr std::size_t kMaximumSampleMappings = 2048;
+    static constexpr std::size_t kMaximumLayersPerVoice = 4;
     static constexpr std::uint32_t kMaximumWordAddress = 0x01ffffffu;
 
     bool addSampleMapping(const SAM9407SampleMapEntry& entry) noexcept {
@@ -63,6 +66,7 @@ public:
             entry.sampleRate < 4000u || entry.sampleRate > 192000u ||
             entry.rootNote > 127u || entry.gain > 127u || entry.pan > 127u ||
             entry.keyHigh > 127u || entry.velocityHigh > 127u ||
+            entry.layer >= kMaximumLayersPerVoice ||
             entry.keyLow > entry.keyHigh || entry.velocityLow > entry.velocityHigh ||
             entry.tuneCents < -1200 || entry.tuneCents > 1200)
             return false;
@@ -77,6 +81,7 @@ public:
         for (std::size_t i = 0; i < sampleMapCount_; ++i) {
             if (sampleMap_[i].bank == entry.bank &&
                 sampleMap_[i].program == entry.program &&
+                sampleMap_[i].layer == entry.layer &&
                 sampleMap_[i].keyLow == entry.keyLow &&
                 sampleMap_[i].keyHigh == entry.keyHigh &&
                 sampleMap_[i].velocityLow == entry.velocityLow &&
@@ -157,8 +162,12 @@ public:
     }
 
     void noteOff(int voiceIndex, const VoiceSlot&) noexcept override {
-        if (validVoice(voiceIndex))
-            voices_[static_cast<std::size_t>(voiceIndex)].released = true;
+        if (validVoice(voiceIndex)) {
+            auto& voice = voices_[static_cast<std::size_t>(voiceIndex)];
+            for (auto& layer : voice.layers)
+                if (layer.active)
+                    layer.released = true;
+        }
         programRuntime_.noteOff(voiceIndex);
     }
 
@@ -170,8 +179,13 @@ public:
     }
 
     bool isVoiceFinished(int voiceIndex) const noexcept override {
-        return !validVoice(voiceIndex) ||
-            !voices_[static_cast<std::size_t>(voiceIndex)].active;
+        if (!validVoice(voiceIndex))
+            return true;
+        const auto& voice = voices_[static_cast<std::size_t>(voiceIndex)];
+        for (const auto& layer : voice.layers)
+            if (layer.active)
+                return false;
+        return true;
     }
 
     void render(float* const* channels, int channelCount, int sampleCount,
@@ -207,7 +221,7 @@ public:
                 state.velocity != slot.velocity)
                 bindVoice(static_cast<int>(voiceIndex), slot);
 
-            if (!state.active || waveformMemory_ == nullptr)
+            if (waveformMemory_ == nullptr)
                 continue;
 
             const int part = static_cast<int>(slot.part);
@@ -225,58 +239,70 @@ public:
                 (static_cast<double>(sources.pitchBend(part)) / 8192.0) *
                 (static_cast<double>(bendRange) +
                  static_cast<double>(bendCents) / 100.0);
-            const double semitones =
-                static_cast<double>(slot.note) -
-                static_cast<double>(state.mapping.rootNote) +
-                static_cast<double>(state.mapping.tuneCents) / 100.0 +
-                bendSemitones;
-            const double step =
-                (static_cast<double>(state.mapping.sampleRate) / hostSampleRate_) *
-                std::pow(2.0, semitones / 12.0);
-            const float amplitude =
-                (static_cast<float>(slot.velocity) / 127.0f) *
-                (static_cast<float>(state.mapping.gain) / 127.0f) *
-                partGain * expression;
-
             const int rawPan = parts.get(part, PartParameter::panorama);
-            const float pan = rawPan >= 1 && rawPan <= 15
-                ? static_cast<float>(rawPan - 1) / 14.0f
-                : static_cast<float>(state.mapping.pan) / 127.0f;
-            const float leftGain = 1.0f - pan;
-            const float rightGain = pan;
 
-            for (int sample = 0; sample < sampleCount && state.active; ++sample) {
-                float value = 0.0f;
-                if (!interpolatedSample(state, value)) {
-                    state.active = false;
-                    break;
+            // Each mapped sample source has its own phase, tuning, rate,
+            // loop and pan. Their outputs are summed into this single voice.
+            for (auto& layer : state.layers) {
+                if (!layer.active)
+                    continue;
+                const auto& mapping = layer.mapping;
+                const double semitones =
+                    static_cast<double>(slot.note) -
+                    static_cast<double>(mapping.rootNote) +
+                    static_cast<double>(mapping.tuneCents) / 100.0 +
+                    bendSemitones;
+                const double step =
+                    (static_cast<double>(mapping.sampleRate) / hostSampleRate_) *
+                    std::pow(2.0, semitones / 12.0);
+                const float amplitude =
+                    (static_cast<float>(slot.velocity) / 127.0f) *
+                    (static_cast<float>(mapping.gain) / 127.0f) *
+                    partGain * expression;
+
+                const float pan = rawPan >= 1 && rawPan <= 15
+                    ? static_cast<float>(rawPan - 1) / 14.0f
+                    : static_cast<float>(mapping.pan) / 127.0f;
+                const float leftGain = 1.0f - pan;
+                const float rightGain = pan;
+
+                for (int sample = 0; sample < sampleCount && layer.active; ++sample) {
+                    float value = 0.0f;
+                    if (!interpolatedSample(layer, value)) {
+                        layer.active = false;
+                        break;
+                    }
+                    const float output = value * amplitude;
+                    if (channelCount == 1) {
+                        channels[0][sample] += output * 0.5f;
+                    } else {
+                        channels[0][sample] += output * leftGain;
+                        channels[1][sample] += output * rightGain;
+                        for (int channel = 2; channel < channelCount; ++channel)
+                            channels[channel][sample] += output * 0.5f;
+                    }
+                    advance(layer, step);
                 }
-                const float output = value * amplitude;
-                if (channelCount == 1) {
-                    channels[0][sample] += output * 0.5f;
-                } else {
-                    channels[0][sample] += output * leftGain;
-                    channels[1][sample] += output * rightGain;
-                    for (int channel = 2; channel < channelCount; ++channel)
-                        channels[channel][sample] += output * 0.5f;
-                }
-                advance(state, step);
             }
         }
     }
 
 private:
-    struct VoiceState {
+    struct SampleLayerState {
         bool active = false;
         bool released = false;
         bool reverse = false;
+        double position = 0.0;
+        SAM9407SampleMapEntry mapping{};
+    };
+
+    struct VoiceState {
         bool mappingChecked = false;
         std::uint8_t bank = 0;
         std::uint8_t program = 0;
         std::uint8_t note = 0;
         std::uint8_t velocity = 0;
-        double position = 0.0;
-        SAM9407SampleMapEntry mapping{};
+        std::array<SampleLayerState, kMaximumLayersPerVoice> layers{};
     };
 
     std::array<SAM9407SampleMapEntry, kMaximumSampleMappings> sampleMap_{};
@@ -293,7 +319,7 @@ private:
     }
 
     const SAM9407SampleMapEntry* findMapping(
-        std::uint8_t bank, std::uint8_t program,
+        std::uint8_t bank, std::uint8_t program, std::uint8_t layer,
         std::uint8_t note, std::uint8_t velocity) const noexcept {
         const SAM9407SampleMapEntry* best = nullptr;
         std::uint32_t bestArea = 0xffffffffu;
@@ -302,6 +328,7 @@ private:
         for (std::size_t i = 0; i < sampleMapCount_; ++i) {
             const auto& candidate = sampleMap_[i];
             if (candidate.bank != bank || candidate.program != program ||
+                candidate.layer != layer ||
                 note < candidate.keyLow || note > candidate.keyHigh ||
                 velocity < candidate.velocityLow || velocity > candidate.velocityHigh)
                 continue;
@@ -331,16 +358,21 @@ private:
         state.program = slot.soundNumber;
         state.note = slot.note;
         state.velocity = slot.velocity;
-        const auto* mapping = findMapping(slot.bankNumber, slot.soundNumber,
-                                           slot.note, slot.velocity);
-        if (mapping == nullptr ||
-            !externalMemoryBus_.containsReadableRange(
-                mapping->startWord, mapping->endWord))
-            return;
+        for (std::size_t layerIndex = 0;
+             layerIndex < kMaximumLayersPerVoice; ++layerIndex) {
+            const auto* mapping = findMapping(
+                slot.bankNumber, slot.soundNumber,
+                static_cast<std::uint8_t>(layerIndex), slot.note, slot.velocity);
+            if (mapping == nullptr ||
+                !externalMemoryBus_.containsReadableRange(
+                    mapping->startWord, mapping->endWord))
+                continue;
 
-        state.mapping = *mapping;
-        state.position = static_cast<double>(mapping->startWord);
-        state.active = true;
+            auto& layer = state.layers[layerIndex];
+            layer.mapping = *mapping;
+            layer.position = static_cast<double>(mapping->startWord);
+            layer.active = true;
+        }
     }
 
     bool readSampleWord(
@@ -359,7 +391,7 @@ private:
         return true;
     }
 
-    bool interpolatedSample(const VoiceState& state, float& result) const noexcept {
+    bool interpolatedSample(const SampleLayerState& state, float& result) const noexcept {
         const auto& mapping = state.mapping;
         if (state.position < static_cast<double>(mapping.startWord) ||
             state.position >= static_cast<double>(mapping.endWord))
@@ -389,7 +421,7 @@ private:
         return true;
     }
 
-    static void advance(VoiceState& state, double step) noexcept {
+    static void advance(SampleLayerState& state, double step) noexcept {
         const auto& mapping = state.mapping;
 
         if (!state.released &&
