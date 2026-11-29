@@ -7374,7 +7374,6 @@ int main(int argc, char** argv) {
                         static_cast<unsigned>(event.index),
                         static_cast<unsigned>(event.syntheticResponse));
         }
-    }
         // Read, but do not alter, the documented System Master Velocity
         // Curve byte at address 00 00 0B. The manual's Request Data opcode is
         // 0x52; returned bytes leave the emulated ACIA transmitter (A001).
@@ -7432,6 +7431,8 @@ int main(int argc, char** argv) {
             std::printf("MASTER-VELOCITY-RAW=%02X (read from IC4 SysEx response)\\n",
                         static_cast<unsigned>(response[8]));
         }
+    }
+
 
     return 0;
 }
