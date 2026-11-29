@@ -115,6 +115,22 @@ public:
 
     std::size_t sampleMappingCount() const noexcept { return sampleMapCount_; }
 
+    // Validate every declared word range against a particular attached image.
+    // Call only while audio is stopped, alongside sample-map load/unload.
+    bool sampleMappingsFitMemory(const MASSWaveformMemoryView& view) const noexcept {
+        if (!view.isAttached() || (view.sizeInBytes() & 1u) != 0u)
+            return false;
+        const auto availableWords = static_cast<std::uint64_t>(
+            view.sizeInBytes() / 2u);
+        for (std::size_t i = 0; i < sampleMapCount_; ++i) {
+            const auto& entry = sampleMap_[i];
+            if (entry.startWord >= entry.endWord ||
+                static_cast<std::uint64_t>(entry.endWord) > availableWords)
+                return false;
+        }
+        return true;
+    }
+
     void setProgramCatalog(const MASSResourceProgramCatalog* catalog) noexcept override {
         programRuntime_.setProgramCatalog(catalog);
     }
