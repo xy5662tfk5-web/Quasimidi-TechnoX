@@ -7447,12 +7447,8 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(overrunDelta),
                     static_cast<unsigned long long>(modeRejectedDelta),
                     size);
-                assert(acceptedDelta == size);
-                assert(overrunDelta == 0u);
-                assert(modeRejectedDelta == 0u);
-                assert(firmwareMachine.scheduledAciaPendingCount() == 0u);
                 std::fprintf(stderr,
-                    "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu IE=%02X IP=%02X TCON=%02X SCON=%02X ACIA=%02X irqDepth=%u\\n",
+                    "[MASTER-VELOCITY-ACIA] lastOverrunByte=%02X heldByte=%02X pc=%04X cycle=%llu IE=%02X IP=%02X TCON=%02X SCON=%02X ACIA=%02X irqDepth=%u P3pins=%02X P3latch=%02X\\n",
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunByte()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunHeldByte()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunPC()),
@@ -7462,7 +7458,13 @@ int main(int argc, char** argv) {
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunTCON()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunSCON()),
                     static_cast<unsigned>(firmwareMachine.lastAciaOverrunControl()),
-                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunInterruptDepth()));
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunInterruptDepth()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunP3Pins()),
+                    static_cast<unsigned>(firmwareMachine.lastAciaOverrunP3Latch()));
+                assert(acceptedDelta == size);
+                assert(overrunDelta == 0u);
+                assert(modeRejectedDelta == 0u);
+                assert(firmwareMachine.scheduledAciaPendingCount() == 0u);
                 return transmittedBytes;
             };
 
