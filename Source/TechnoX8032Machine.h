@@ -1235,9 +1235,17 @@ public:
                 (inputValue & static_cast<std::uint8_t>(~externalPort1P3Mask_)) |
                 (dynamicValue & externalPort1P3Mask_));
         }
-        return static_cast<std::uint8_t>(
+        auto pins = static_cast<std::uint8_t>(
             (portPins_[index] & static_cast<std::uint8_t>(~mask)) |
             (inputValue & mask));
+
+        // P3.3 is quasi-bidirectional: writing a one releases the port pin,
+        // but an asserted MC6850 IRQ can still pull the physical INT1 line low.
+        // Model the wired external level at the pin, not by mutating the P3
+        // output latch whenever ACIA status changes.
+        if (port == 3 && aciaInterruptLineActive())
+            pins = static_cast<std::uint8_t>(pins & static_cast<std::uint8_t>(~0x08u));
+        return pins;
     }
 
     void setExternalPortInputs(std::uint8_t portAddress, std::uint8_t mask,
@@ -2039,6 +2047,8 @@ public:
             lastAciaOverrunSCON_ = readInternal(0x98u);
             lastAciaOverrunControl_ = aciaControl_;
             lastAciaOverrunInterruptDepth_ = cpu_.interruptDepthForTesting();
+            lastAciaOverrunP3Pins_ = readPortPins(0xb0u);
+            lastAciaOverrunP3Latch_ = portLatch_[3];
         } else {
             aciaReceive_ = value;
             ++aciaReceiveAcceptedCount_;
@@ -2112,6 +2122,8 @@ public:
     std::uint8_t lastAciaOverrunSCON() const noexcept { return lastAciaOverrunSCON_; }
     std::uint8_t lastAciaOverrunControl() const noexcept { return lastAciaOverrunControl_; }
     std::uint8_t lastAciaOverrunInterruptDepth() const noexcept { return lastAciaOverrunInterruptDepth_; }
+    std::uint8_t lastAciaOverrunP3Pins() const noexcept { return lastAciaOverrunP3Pins_; }
+    std::uint8_t lastAciaOverrunP3Latch() const noexcept { return lastAciaOverrunP3Latch_; }
     std::size_t scheduledAciaPendingCount() const noexcept { return scheduledAciaCount_; }
     std::uint8_t lastAciaReceiveRead() const noexcept { return lastAciaReceiveRead_; }
     std::uint8_t lastValidAciaReceiveRead() const noexcept { return lastValidAciaReceiveRead_; }
@@ -2531,21 +2543,22 @@ private:
         }
     }
 
-    void refreshAciaInterrupt() noexcept {
-        // MC6850 status bit 7 and the 8032 INT1 pin share the same IRQ state.
+    bool aciaInterruptLineActive() const noexcept {
         const bool active = (aciaControl_ & 0x03u) != 0x03u;
         const bool receiveIrq = (aciaControl_ & 0x80u) != 0 &&
             (aciaStatus_ & 0x01u) != 0;
         const bool transmitIrq = (aciaControl_ & 0x18u) == 0x08u &&
             (aciaStatus_ & 0x02u) != 0;
-        const bool irqActive = active && (receiveIrq || transmitIrq);
-        if (irqActive) {
+        return active && (receiveIrq || transmitIrq);
+    }
+
+    void refreshAciaInterrupt() noexcept {
+        // MC6850 status bit 7 mirrors the IRQ request. The physical active-low
+        // INT1 level is combined with the P3 output latch when pins are sampled.
+        if (aciaInterruptLineActive())
             aciaStatus_ = static_cast<std::uint8_t>(aciaStatus_ | 0x80u);
-            portPins_[3] = static_cast<std::uint8_t>(portPins_[3] & ~0x08u); // INT1 active low
-        } else {
+        else
             aciaStatus_ = static_cast<std::uint8_t>(aciaStatus_ & ~0x80u);
-            portPins_[3] = static_cast<std::uint8_t>(portPins_[3] | 0x08u);
-        }
     }
 
     std::uint32_t oscillatorHz_ = kAssumedOscillatorHz;
@@ -2659,6 +2672,8 @@ private:
     std::uint8_t lastAciaOverrunSCON_ = 0;
     std::uint8_t lastAciaOverrunControl_ = 0;
     std::uint8_t lastAciaOverrunInterruptDepth_ = 0;
+    std::uint8_t lastAciaOverrunP3Pins_ = 0xff;
+    std::uint8_t lastAciaOverrunP3Latch_ = 0xff;
     std::uint8_t lastAciaReceiveRead_ = 0;
     std::uint8_t lastValidAciaReceiveRead_ = 0;
     std::uint8_t aciaTransmit_ = 0;
