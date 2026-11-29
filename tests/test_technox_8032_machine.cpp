@@ -5478,7 +5478,7 @@ int main(int argc, char** argv) {
                 event.directRam34 == 0x80u) {
                 note72SawR2Producer = true;
                 std::printf(
-                    "NOTE72 R2 PRODUCER INPUT pc=1D51 A=%02X R4=%02X RAM34=%02X R2=%02X ret=%04X\\n",
+                    "NOTE72 R2 PRODUCER INPUT pc=1D51 A=%02X R4=%02X RAM34=%02X R2=%02X ret=%04X\n",
                     static_cast<unsigned>(event.accumulator),
                     static_cast<unsigned>(event.registers[4]),
                     static_cast<unsigned>(event.directRam34),
@@ -7423,7 +7423,7 @@ int main(int argc, char** argv) {
                 std::printf("MASTER-VELOCITY-REQUEST response:");
                 for (const auto byte : response)
                     std::printf(" %02X", static_cast<unsigned>(byte));
-                std::printf("\\n");
+                std::printf("\n");
                 assert(response.size() == 10u);
                 assert(response[0] == 0xf0u && response[1] == 0x3fu &&
                        response[2] == 0x00u && response[3] == 0x22u &&
@@ -7442,19 +7442,19 @@ int main(int argc, char** argv) {
             };
 
             const auto factoryDefaultCurve = readMasterVelocityCurve();
-            std::printf("MASTER-VELOCITY-FACTORY-DEFAULT=%02X\\n",
+            std::printf("MASTER-VELOCITY-FACTORY-DEFAULT=%02X\n",
                         static_cast<unsigned>(factoryDefaultCurve));
             assert(factoryDefaultCurve == 0u);
 
             writeMasterVelocityCurve(7u); // Fix
             const auto fixReadback = readMasterVelocityCurve();
-            std::printf("MASTER-VELOCITY-FIX-READBACK=%02X\\n",
+            std::printf("MASTER-VELOCITY-FIX-READBACK=%02X\n",
                         static_cast<unsigned>(fixReadback));
             assert(fixReadback == 7u);
 
             writeMasterVelocityCurve(factoryDefaultCurve);
             const auto restoredReadback = readMasterVelocityCurve();
-            std::printf("MASTER-VELOCITY-RESTORED=%02X\\n",
+            std::printf("MASTER-VELOCITY-RESTORED=%02X\n",
                         static_cast<unsigned>(restoredReadback));
             assert(restoredReadback == factoryDefaultCurve);
         }
