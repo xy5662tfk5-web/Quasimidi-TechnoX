@@ -2,7 +2,7 @@
 
 ## Conflicting capacity reports
 
-Rob Green's review of the Quasimidi TechnoX in The Mix, April 1995, states that the machine has **six megabytes of sample memory**, 21-note polyphony, 16-part multitimbrality, 512 ROM patches and 24 ROM drum sets. Several later product databases instead report **64 MB** of waveform/sample ROM. These figures conflict; neither is accepted as the physical board capacity until the installed memory devices and decoding are verified.
+Two contemporaneous trade sources support an approximately **6 MB** TechnoX sample store. *Sound On Sound* (January 1995) calls it a “6Mb sample ROM”; Rob Green's *The Mix* review (April 1995) gives six-megabyte sample memory alongside 21-note polyphony, 16-part multitimbrality, 512 ROM patches and 24 ROM drum sets. Later product databases instead report **64 MB** of waveform/sample ROM. Prefer the two contemporary reports as the better-supported product-era specification, but do not treat 6,000,000 bytes or 6×1024×1024 bytes as an exact dump size until installed devices and decoding are verified. Sources: [Sound On Sound, January 1995](https://www.worldradiohistory.com/Archive-All-Audio/Sound-on-Sound-UK/1995/Sound-on-Sound-1995-01.pdf), [The Mix, April 1995](https://www.muzines.co.uk/articles/revolt-into-style/12193?theme=2).
 
 Source: [The Mix, April 1995 — Revolt into style](https://www.muzines.co.uk/articles/revolt-into-style/12193), especially the comparison/specification at lines 59–62 and 81–89.
 
@@ -12,7 +12,7 @@ Later pages that report 64 MB include [Vintage Synth Explorer](https://www.vinta
 
 Until TechnoX board markings and address decoding prove otherwise, keep these concepts separate:
 
-- contemporary 1995 review: 6 MB sample memory;
+- contemporary 1995 trade sources: approximately 6 MB sample ROM/memory;
 - later databases: 64 MB waveform/sample ROM;
 - candidate SAM9407 address-bus capacity: up to 64 MB;
 - physical TechnoX memory chip count, type, bus width and ROM/RAM composition: unresolved.
