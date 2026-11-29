@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
     assert((machine.readInternal(0xb0) & 0x08u) == 0); // P3.3 INT1 pin is active-low
     machine.advanceMachineCycles(1);
     assert((machine.readInternal(0xb0) & 0x08u) == 0); // level-triggered INT1 stays asserted
-    assert((machine.readInternal(0x88) & 0x08u) == 0); // IE1 is an edge flag, not the level
+    assert((machine.readInternal(0x88) & 0x08u) == 0); // CPU synchronizes IE1 on its next instruction step
     assert((machine.readExternal(0xa002) & 0x81u) == 0x81u); // IRQ + RDRF
     assert(machine.readExternal(0xa003) == 0x6c);
     assert((machine.readExternal(0xa002) & 0x81u) == 0); // data read clears IRQ
