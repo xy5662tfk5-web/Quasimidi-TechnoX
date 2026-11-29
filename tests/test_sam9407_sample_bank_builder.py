@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import struct
 import subprocess
@@ -56,6 +57,10 @@ class SampleBankBuilderTests(unittest.TestCase):
         self.assertEqual(report["word_count"], 5)
         data = json.loads(self.mapping.read_text(encoding="utf-8"))
         self.assertEqual(data["format"], "technox-sam9407-map-v1")
+        self.assertEqual(data["waveform_byte_count"], self.raw.stat().st_size)
+        self.assertEqual(
+            data["waveform_sha256"], hashlib.sha256(self.raw.read_bytes()).hexdigest()
+        )
         self.assertEqual(data["entries"][0]["source_name"], "Kick.wav")
         self.assertEqual(data["entries"][0]["bank"], 2)
         self.assertEqual(data["entries"][0]["program"], 10)
