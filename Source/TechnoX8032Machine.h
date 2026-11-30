@@ -33,6 +33,7 @@ public:
     struct SoundHostBusContext {
         std::uint16_t instructionPC = 0;
         std::uint64_t machineCycle = 0;
+        std::uint64_t eventSequence = 0;
         std::uint8_t deviceIndex = 0;
         std::uint8_t port2 = 0xff;
         std::uint8_t port3 = 0xff;
@@ -137,6 +138,8 @@ public:
         std::uint16_t instructionPC = 0;
         std::uint16_t returnPC = 0;
         std::uint64_t machineCycle = 0;
+        // Sequence ID of the final byte; byteContext preserves all four IDs.
+        std::uint64_t eventSequence = 0;
         // Bus context at the final byte of the transaction. These are
         // observations, not decoded DSP register meanings.
         std::uint8_t deviceIndex = 0;
@@ -2084,6 +2087,7 @@ public:
             auto& byteContext = soundHostTransactionContext_[index];
             byteContext.instructionPC = instructionPC;
             byteContext.machineCycle = elapsedMachineCycles_;
+            byteContext.eventSequence = ++traceEventSequence_;
             byteContext.deviceIndex = soundHostCommandLatch_;
             byteContext.port2 = portPins_[2];
             byteContext.port3 = portPins_[3];
@@ -2108,7 +2112,7 @@ public:
             hostWrite.soundBusMode = internal_[0x8e];
             hostWrite.ic51Selected = isIC51Selected();
             hostWrite.soundDeviceResetReleased = soundDeviceResetReleased_;
-            hostWrite.eventSequence = ++traceEventSequence_;
+            hostWrite.eventSequence = byteContext.eventSequence;
             ++soundHostWriteCount_;
 
             // Only a contiguous 0,1,2,3 sequence is captured as a complete
@@ -2152,6 +2156,7 @@ public:
                     packet.returnPC = static_cast<std::uint16_t>(
                         (static_cast<std::uint16_t>(returnHigh) << 8u) | returnLow);
                     packet.machineCycle = elapsedMachineCycles_;
+                    packet.eventSequence = packet.byteContext[3].eventSequence;
                     // Packet-level context is the first byte's bus state;
                     // byteContext retains any transitions across the four writes.
                     packet.deviceIndex = packet.byteContext[0].deviceIndex;
