@@ -288,15 +288,29 @@ int main(int argc, char** argv) {
         bridgeBackend->firmwareCommandPacketCount();
     const auto machinePacketsBeforeHandshakeStrobes =
         bridgeMachine->soundCommandPacketCount();
-    for (const auto strobe : std::array<std::uint8_t, 2>{{0x40u, 0xc0u}}) {
+    const auto rawEventsBeforeHandshakeStrobes =
+        bridgeBackend->firmwarePeripheralEventCount();
+    constexpr std::array<std::uint8_t, 2> phaseStrobes{{0x40u, 0xc0u}};
+    for (std::size_t i = 0; i < phaseStrobes.size(); ++i) {
         bridgeMachine->writeExternal(0x8000u, 0xa1u);
         bridgeMachine->writeExternal(0x8001u, 0xb2u);
         bridgeMachine->writeExternal(0x8002u, 0xc3u);
-        bridgeMachine->writeExternal(0x8003u, strobe);
+        bridgeMachine->writeExternal(0x8003u, phaseStrobes[i]);
         assert(bridgeBackend->firmwareCommandPacketCount() ==
                packetsBeforeHandshakeStrobes);
         assert(bridgeMachine->soundCommandPacketCount() ==
                machinePacketsBeforeHandshakeStrobes);
+
+        // The raw bus event remains observable even though the phase strobe
+        // cannot complete an opaque command packet.
+        const auto* rawStrobe = bridgeBackend->firmwarePeripheralEventAt(
+            rawEventsBeforeHandshakeStrobes + i * 4u + 3u);
+        assert(rawStrobe != nullptr);
+        assert(rawStrobe->kind ==
+               technox::MASSFirmwarePeripheralEventKind::hostRegisterWrite);
+        assert(rawStrobe->addressOrRegister == 3u);
+        assert(rawStrobe->value == phaseStrobes[i]);
+        assert(rawStrobe->responseProvided);
     }
 
     std::array<bool, 4> bridgeRegisterWritesSeen{};
