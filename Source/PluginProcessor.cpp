@@ -549,7 +549,7 @@ void QuasimidiTechnoXAudioProcessor::unloadSampleBank()
         const juce::ScopedLock callbackLock(getCallbackLock());
         clearSAM9407SampleMap();
         unloadWaveformMemoryFile();
-        activeSampleBankDirectory = {};
+        activeSampleBankDirectory = juce::File{};
         sampleBankStatus.store(static_cast<int>(SampleBankStatus::notLoaded),
                                std::memory_order_release);
     }
