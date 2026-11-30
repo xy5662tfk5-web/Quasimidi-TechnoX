@@ -2539,3 +2539,18 @@ This is strong evidence that the final four bytes of the previously unknown rang
 ### 84.3 Scope limitation
 
 This mapping is established for the four explicit 0x5980–0x59B0 incoming MIDI paths only. It does not prove that every 0x4256 caller uses R7 as a Part number: the output-queue caller at 0x5AC0 obtains R7 from XDATA[0x30E6], while periodic ADxx callers inherit their own outer context. Therefore the 0x2FA2 table is indexed by the 0x4256 argument, whose semantic domain depends on caller.
+
+
+## 75. Exact byte-level projection of endpoint scan and slot update (0x0D0E / 0x0D80)
+
+The reachable IC4 disassembly gives this exact sequence; endpoint field names and the physical receiver remain unassigned.
+
+1. At 0x0D11/0x0D16, RAM[0x29] and RAM[0x2A] are independently transformed by MOVC reads from code address 0x1208. These reads occur before the RAM[0x50]==0xFF early return.
+2. RAM[0x50] is copied to RAM[0x2D] and P2. The byte at page offset 0xFC is SWAP/AND transformed (its high nibble) and compared for equality with RAM[0x28].
+3. On a mode mismatch, IC4 stops when the current page equals RAM[0x51]. Otherwise it reads the next page number from offset (currentPage + 0x7E) modulo 256 in the current page and repeats.
+4. On a mode match, internal bit E4 is copied to internal bit 0D. The slot-ID scan begins at page offset 0x70. Byte 0xFF ends this page's list; 0x0F is skipped. For any other identifier, the record base is 0x80 OR ((identifier AND 0x0F) shifted left by 3).
+5. A record is accepted only when its byte +0 passes all three ordered tests: (byte0 AND 0x38) is not 0x38; (byte0 AND 0x38) equals 0x10; and (byte0 AND 0x7A) equals 0x12.
+6. 0x0D80 reads record byte +5. Zero forces the new byte to zero. Otherwise it performs two byte-width RL A / MUL AB stages using mapped RAM[0x29] and RAM[0x2A]. If the final high byte is zero while both mapped selectors are nonzero, the result is raised to one. The result is written to record byte +1.
+7. 0x0D80 then sets bit 0x09, calls 0x0A57, clears bit 0x09 and returns to the slot-ID scan. 0x0A57 remains a separate downstream operation; no 0x0DB7 payload is assigned DSP-register semantics here.
+
+Source/MASSFirmwareEndpointSlotProjection.h models this page chain, slot-ID walk, signature predicates, 8-bit base calculation, two-MUL arithmetic and +1 write using the writable P2-selected XDATA image. Tests cover a linked two-page example, all 256 possible status bytes, the 0x0F skip / 0xFF terminator, base offsets and the arithmetic floor. The projection stops on a page-chain cycle or a slot-ID list with no 0xFF terminator; this is a guard against malformed state, not a claim that firmware has the same guard.

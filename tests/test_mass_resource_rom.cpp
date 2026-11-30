@@ -6,6 +6,7 @@
 #include "../Source/MASSFirmwarePitchInterpolationPacketProjection.h"
 #include "../Source/MASSFirmwarePitchSlotCorrectionProjection.h"
 #include "../Source/MASSFirmwareResourceCommandPlanner.h"
+#include "../Source/MASSFirmwareEndpointSlotProjection.h"
 #include "../Source/BasicMASSVoiceBackend.h"
 
 #include <algorithm>
@@ -1728,6 +1729,135 @@ void testResourceSelectionRecordParser() {
 }
 
 
+
+void testMASSFirmwareEndpointSlotProjection() {
+    std::array<std::uint8_t, MASSFirmwareROMView::kMinimumImageSize> firmwareBytes{};
+    firmwareBytes[0x1208u + 0x24u] = 0x7fu;
+    firmwareBytes[0x1208u + 0x5au] = 0x7fu;
+    MASSFirmwareROMView firmware;
+    assert(firmware.attach(firmwareBytes.data(), firmwareBytes.size()));
+
+    MASSFirmwareXDataPageMemory memory;
+    memory.clear(0u);
+
+    // Page 0x20 has a nonmatching mode nibble; its 0x7E-relative link
+    // points to page 0x21.
+    memory.write(0x20u, 0xfcu, 0x90u);
+    memory.write(0x20u, 0x9eu, 0x21u);
+
+    // Page 0x21 matches RAM[0x28]=0x0A and has slot IDs followed by FF.
+    memory.write(0x21u, 0xfcu, 0xa5u);
+    const std::array<std::uint8_t, 8> slotIds{{
+        0x02u, 0x0fu, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u, 0xffu
+    }};
+    memory.writePageBytes(0x21u, 0x70u, slotIds.data(), slotIds.size());
+
+    // IDs 2, 3 and 7 map to record bases 0x90, 0x98 and 0xB8.
+    memory.write(0x21u, 0x90u, 0x12u);
+    memory.write(0x21u, 0x95u, 0x81u);
+    memory.write(0x21u, 0x98u, 0x92u);
+    memory.write(0x21u, 0x9du, 0x44u);
+    memory.write(0x21u, 0xa0u, 0x38u);
+    memory.write(0x21u, 0xa8u, 0x10u);
+    memory.write(0x21u, 0xb0u, 0x18u);
+    memory.write(0x21u, 0xb8u, 0x12u);
+    memory.write(0x21u, 0xbdu, 0x00u);
+
+    MASSFirmwareEndpointServiceInput input{};
+    input.ram28 = 0x0au;
+    input.ram50 = 0x20u;
+    input.ram51 = 0x21u;
+    input.ram29 = 0x24u;
+    input.ram2A = 0x5au;
+    input.internalBit0D = false;
+    input.internalBitE4 = true;
+
+    MASSFirmwareEndpointServiceResult result{};
+    assert(MASSFirmwareEndpointSlotProjection::execute(
+        memory, firmware, input, result));
+    assert(result.valid && result.selectorLookupComplete);
+    assert(result.mappedRam29 == 0x7fu && result.mappedRam2A == 0x7fu);
+    assert(result.pagesVisited == 2u && result.pageLinksFollowed == 1u);
+    assert(result.anyPageModeMatched && result.reachedTerminalPage);
+    assert(result.finalPage == 0x21u && result.finalInternalBit0D);
+    assert(result.slotIdListTerminated && !result.slotIdListWrappedWithoutTerminator);
+    assert(result.slotIdsVisited == 8u && result.reservedSlotIdsSkipped == 1u);
+    assert(result.slotRecordsRejected == 3u);
+    assert(result.slotRecordsUpdated == 3u && result.storedUpdateCount == 3u);
+    assert(!result.updateLogTruncated);
+
+    assert(result.updates[0].slotIdentifier == 0x02u);
+    assert(result.updates[0].slotBaseOffset == 0x90u);
+    assert(result.updates[0].slotMultiplierByte == 0x81u);
+    assert(result.updates[0].computedOffsetPlusOne == 0x01u);
+    assert(result.updates[1].slotIdentifier == 0x03u);
+    assert(result.updates[1].slotBaseOffset == 0x98u);
+    assert(result.updates[1].computedOffsetPlusOne == 0x42u);
+    assert(result.updates[2].slotIdentifier == 0x07u);
+    assert(result.updates[2].slotBaseOffset == 0xb8u);
+    assert(result.updates[2].computedOffsetPlusOne == 0x00u);
+
+    assert(memory.read(0x21u, 0x91u) == 0x01u);
+    assert(memory.read(0x21u, 0x99u) == 0x42u);
+    assert(memory.read(0x21u, 0xb9u) == 0x00u);
+    assert(memory.read(0x21u, 0xa1u) == 0x00u);
+
+    for (unsigned value = 0; value < 256u; ++value) {
+        const auto byte = static_cast<std::uint8_t>(value);
+        const bool expected =
+            (byte & 0x38u) != 0x38u &&
+            (byte & 0x38u) == 0x10u &&
+            (byte & 0x7au) == 0x12u;
+        assert(MASSFirmwareEndpointSlotProjection::slotStatusMatches(byte) == expected);
+    }
+    assert(MASSFirmwareEndpointSlotProjection::slotBaseFromIdentifier(0x02u) == 0x90u);
+    assert(MASSFirmwareEndpointSlotProjection::slotBaseFromIdentifier(0x0au) == 0xd0u);
+    assert(MASSFirmwareEndpointSlotProjection::pageLinkOffset(0x20u) == 0x9eu);
+
+    assert(MASSFirmwareEndpointSlotProjection::computeOffsetPlusOne(
+        0x00u, 0x7fu, 0x7fu) == 0x00u);
+    assert(MASSFirmwareEndpointSlotProjection::computeOffsetPlusOne(
+        0x80u, 0x7fu, 0x7fu) == 0x01u);
+    assert(MASSFirmwareEndpointSlotProjection::computeOffsetPlusOne(
+        0x44u, 0x7fu, 0x7fu) == 0x42u);
+    assert(MASSFirmwareEndpointSlotProjection::computeOffsetPlusOne(
+        0xffu, 0x00u, 0x7fu) == 0x00u);
+
+    // The table lookups precede the RAM[0x50]==FF early return.
+    input.ram50 = 0xffu;
+    result = {};
+    assert(MASSFirmwareEndpointSlotProjection::execute(
+        memory, firmware, input, result));
+    assert(result.stoppedByNullPage);
+    assert(result.selectorLookupComplete && result.mappedRam29 == 0x7fu);
+    assert(result.pagesVisited == 0u && result.slotRecordsUpdated == 0u);
+
+    // A malformed page with no FF marker is bounded to one complete byte pass.
+    memory.clear(0u);
+    memory.write(0x22u, 0xfcu, 0xa0u);
+    input.ram50 = 0x22u;
+    input.ram51 = 0x22u;
+    result = {};
+    assert(MASSFirmwareEndpointSlotProjection::execute(
+        memory, firmware, input, result));
+    assert(result.slotIdListWrappedWithoutTerminator);
+    assert(result.slotIdsVisited == 256u && result.slotRecordsUpdated == 0u);
+
+    // A malformed page-link cycle is also detected rather than looping forever.
+    memory.clear(0u);
+    memory.write(0x30u, 0xfcu, 0x90u);
+    memory.write(0x31u, 0xfcu, 0x90u);
+    memory.write(0x30u, 0xaeu, 0x31u);
+    memory.write(0x31u, 0xafu, 0x30u);
+    input.ram50 = 0x30u;
+    input.ram51 = 0x32u;
+    result = {};
+    assert(MASSFirmwareEndpointSlotProjection::execute(
+        memory, firmware, input, result));
+    assert(result.pageChainCycleDetected);
+    assert(result.pagesVisited == 2u && result.pageLinksFollowed == 2u);
+}
+
 void testFirmwareXDataPageMemory() {
     MASSFirmwareXDataPageMemory memory;
     assert(memory.read(0x29u, 0xfeu) == 0u);
@@ -2793,6 +2923,7 @@ int main(int argc, char** argv) {
         testActualFirmwareROMTables(argv[2]);
     testResourceSelectionRecordParser();
     testFirmwareXDataPageMemory();
+    testMASSFirmwareEndpointSlotProjection();
     testFirmwareResourceCommandPlanner();
     testCommandRegisterFieldDecoders();
     testMultiParameterPacketSequenceBuilder();
