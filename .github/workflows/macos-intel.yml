@@ -39,6 +39,10 @@ jobs:
         run: c++ -std=c++17 -Wall -Wextra -pedantic -UNDEBUG tests/test_sam9407_bootstrap_receiver.cpp -o /tmp/test_sam9407_bootstrap && /tmp/test_sam9407_bootstrap
       - name: Compile and test SAM9407 sample voice backend (C++17)
         run: c++ -std=c++17 -Wall -Wextra -pedantic -UNDEBUG tests/test_sam9407_voice_backend.cpp -o /tmp/test_sam9407_voice_backend && /tmp/test_sam9407_voice_backend
+      - name: Generate compact 76-program renderer fixture
+        run: python3 tools/generate_synthetic_technox_bank.py --sample-rate 22050 --sustain-cycles 12 --output-dir /tmp/technox-synthetic-render-bank
+      - name: Compile and render all 76 synthetic factory-used programs (C++17)
+        run: c++ -std=c++17 -Wall -Wextra -pedantic -UNDEBUG tests/test_sam9407_synthetic_bank_runtime.cpp -o /tmp/test_sam9407_synthetic_bank_runtime && /tmp/test_sam9407_synthetic_bank_runtime /tmp/technox-synthetic-render-bank/waveforms.raw /tmp/technox-synthetic-render-bank/sample_map.json
       - name: Compile and test SAM9407 external memory bus (C++17)
         run: c++ -std=c++17 -Wall -Wextra -pedantic -UNDEBUG tests/test_sam9407_external_memory_bus.cpp -o /tmp/test_sam9407_memory_bus && /tmp/test_sam9407_memory_bus
       - name: Compile and test panel edit mailbox (C++17)
@@ -158,6 +162,15 @@ jobs:
         run: |
           cmake --build build --config Release --parallel 4 --target technox_mcs51_core_tests technox_8032_machine_tests technox_firmware_transaction_tests technox_mass_resource_rom_tests technox_basic_audio_backend_tests technox_panel_control_events_tests technox_panel_gpio_input_tests technox_panel_control_map_tests technox_firmware_panel_events_tests technox_sam9407_bootstrap_tests technox_sam9407_voice_backend_tests technox_sam9407_memory_bus_tests
           ctest --test-dir build -C Release --output-on-failure
+      - name: Generate full 76-program synthetic audition SampleBank
+        run: python3 tools/generate_synthetic_technox_bank.py --output-dir build/SampleBank
+      - name: Upload synthetic audition SampleBank (not factory ROM)
+        uses: actions/upload-artifact@v4
+        with:
+          name: technox-synthetic-sample-bank-76
+          path: build/SampleBank/**
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify Catalina (10.15) deployment target
         run: |
           APP="build/QuasimidiTechnoX_artefacts/Release/Standalone/Quasimidi TechnoX Lab.app"
