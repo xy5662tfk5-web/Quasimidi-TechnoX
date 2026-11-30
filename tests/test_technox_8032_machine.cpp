@@ -274,6 +274,19 @@ int main(int argc, char** argv) {
     assert(bridgedCommandPacket->byteContext[3].soundBusMode == 0x01u);
     assert(bridgedCommandPacket->machineCycle >=
            bridgedCommandPacket->byteContext[3].machineCycle);
+    const auto& machineBridgePacket = bridgeMachine->soundCommandPacketAt(0u);
+    assert(bridgedCommandPacket->eventSequence != 0u);
+    assert(bridgedCommandPacket->eventSequence == machineBridgePacket.eventSequence);
+    assert(bridgedCommandPacket->eventSequence ==
+           bridgedCommandPacket->byteContext[3].eventSequence);
+    for (std::size_t i = 0; i < 4u; ++i) {
+        assert(bridgedCommandPacket->byteContext[i].eventSequence != 0u);
+        assert(bridgedCommandPacket->byteContext[i].eventSequence ==
+               machineBridgePacket.byteContext[i].eventSequence);
+        if (i != 0u)
+            assert(bridgedCommandPacket->byteContext[i].eventSequence >
+                   bridgedCommandPacket->byteContext[i - 1u].eventSequence);
+    }
 
     // A discontinuous register sequence remains a pair of raw byte events,
     // not a falsely assembled four-byte command transaction.
