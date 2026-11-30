@@ -41,8 +41,9 @@ public:
         bool soundDeviceResetReleased = true;
     };
     // Optional peripheral seam for the undocumented 0x8000-0x8003 host port.
-    // Implementations receive the exact IC4 bus context. No SAM9407-specific
-    // register semantics are assumed by this interface.
+    // Implementations receive the exact IC4 bus context. These callbacks run
+    // synchronously inside MOVX handling and must not block or allocate. No
+    // SAM9407-specific register semantics are assumed by this interface.
     class ISoundHostPeripheral {
     public:
         virtual ~ISoundHostPeripheral() = default;
@@ -1498,8 +1499,9 @@ public:
             const auto index = static_cast<std::size_t>(address - 0x8000u);
             // Firmware helper 0x0DCE selects an index via register 0, then
             // reads response bytes from registers 1, 2 and 3 into R2, R3, R4.
-            // Response is independent of the host's outgoing command payload.
-            // No peripheral model is connected yet, so unconfigured bytes are 0xff.
+            // Response is independent of the outgoing command payload. An
+            // attached peripheral owns the response; otherwise use the explicit
+            // test response or the default open-bus value (0xff).
             SoundHostBusContext context{};
             context.instructionPC =
                 static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
