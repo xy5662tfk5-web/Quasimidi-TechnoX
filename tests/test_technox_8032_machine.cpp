@@ -7518,6 +7518,9 @@ int main(int argc, char** argv) {
             // assigning amplitude/envelope/sample semantics to packet fields.
             struct MasterVelocityNoteProbe {
                 std::uint8_t inputVelocity = 0;
+                std::size_t packetCount = 0;
+                std::size_t fixedPointHelperCalls = 0;
+                bool noteDispatched = false;
                 std::array<std::array<std::uint8_t, 4>, 5> packetPrefix{};
             };
             const std::array<std::uint8_t, 3> note64OffForMasterCurve{{
@@ -7532,32 +7535,52 @@ int main(int argc, char** argv) {
                     0x90u, 0x40u, velocity
                 }};
                 const auto packetStart = firmwareMachine.soundCommandPacketCount();
+                const auto helperCallsBefore = firmwareMachine.watchedCallCount(0x1848u);
                 runRealMidiStage(label, noteOn.data(), noteOn.size());
                 const auto packetCount =
                     firmwareMachine.soundCommandPacketCount() - packetStart;
-                assert(packetCount == 549u);
+                const auto helperCalls =
+                    firmwareMachine.watchedCallCount(0x1848u) - helperCallsBefore;
 
                 MasterVelocityNoteProbe probe{};
                 probe.inputVelocity = velocity;
-                for (std::size_t packet = 0; packet < probe.packetPrefix.size(); ++packet)
-                    probe.packetPrefix[packet] =
-                        firmwareMachine.soundCommandPacketAt(packetStart + packet).bytes;
-                std::printf(
-                    "MASTER-VELOCITY-NOTE label=%s input=%02X packets=%zu "
-                    "p1=%02X %02X %02X %02X p2=%02X %02X %02X %02X "
-                    "p3=%02X %02X %02X %02X p4=%02X %02X %02X %02X "
-                    "p5=%02X %02X %02X %02X\n",
-                    label, static_cast<unsigned>(velocity), packetCount,
-                    probe.packetPrefix[0][0], probe.packetPrefix[0][1],
-                    probe.packetPrefix[0][2], probe.packetPrefix[0][3],
-                    probe.packetPrefix[1][0], probe.packetPrefix[1][1],
-                    probe.packetPrefix[1][2], probe.packetPrefix[1][3],
-                    probe.packetPrefix[2][0], probe.packetPrefix[2][1],
-                    probe.packetPrefix[2][2], probe.packetPrefix[2][3],
-                    probe.packetPrefix[3][0], probe.packetPrefix[3][1],
-                    probe.packetPrefix[3][2], probe.packetPrefix[3][3],
-                    probe.packetPrefix[4][0], probe.packetPrefix[4][1],
-                    probe.packetPrefix[4][2], probe.packetPrefix[4][3]);
+                probe.packetCount = packetCount;
+                probe.fixedPointHelperCalls = static_cast<std::size_t>(helperCalls);
+
+                if (packetCount == 549u) {
+                    probe.noteDispatched = true;
+                    for (std::size_t packet = 0; packet < probe.packetPrefix.size(); ++packet)
+                        probe.packetPrefix[packet] =
+                            firmwareMachine.soundCommandPacketAt(packetStart + packet).bytes;
+                    std::printf(
+                        "MASTER-VELOCITY-NOTE label=%s input=%02X packets=%zu helper1848=%zu "
+                        "p1=%02X %02X %02X %02X p2=%02X %02X %02X %02X "
+                        "p3=%02X %02X %02X %02X p4=%02X %02X %02X %02X "
+                        "p5=%02X %02X %02X %02X\n",
+                        label, static_cast<unsigned>(velocity), packetCount,
+                        probe.fixedPointHelperCalls,
+                        probe.packetPrefix[0][0], probe.packetPrefix[0][1],
+                        probe.packetPrefix[0][2], probe.packetPrefix[0][3],
+                        probe.packetPrefix[1][0], probe.packetPrefix[1][1],
+                        probe.packetPrefix[1][2], probe.packetPrefix[1][3],
+                        probe.packetPrefix[2][0], probe.packetPrefix[2][1],
+                        probe.packetPrefix[2][2], probe.packetPrefix[2][3],
+                        probe.packetPrefix[3][0], probe.packetPrefix[3][1],
+                        probe.packetPrefix[3][2], probe.packetPrefix[3][3],
+                        probe.packetPrefix[4][0], probe.packetPrefix[4][1],
+                        probe.packetPrefix[4][2], probe.packetPrefix[4][3]);
+                } else {
+                    // 544 is the firmware's repeated configuration sweep with
+                    // no five note-specific transactions. A zero helper count
+                    // distinguishes this from an interrupted/partial voice path.
+                    assert(packetCount == 544u);
+                    assert(helperCalls == 0u);
+                    std::printf(
+                        "MASTER-VELOCITY-NOTE-SUPPRESSED label=%s input=%02X "
+                        "packets=%zu helper1848=%llu (no note-specific command prefix)\\n",
+                        label, static_cast<unsigned>(velocity), packetCount,
+                        static_cast<unsigned long long>(helperCalls));
+                }
                 return probe;
             };
 
@@ -7600,6 +7623,16 @@ int main(int argc, char** argv) {
                     probes[velocityIndex] = captureMasterVelocityNote(
                         "Master velocity intermediate curve anchor",
                         intermediateVelocityAnchors[velocityIndex]);
+                    if (!probes[velocityIndex].noteDispatched) {
+                        std::printf(
+                            "MASTER-CURVE-SUPPRESSED curve=%u velocity=%u packets=%zu helper1848=%zu\\n",
+                            static_cast<unsigned>(curve),
+                            static_cast<unsigned>(probes[velocityIndex].inputVelocity),
+                            probes[velocityIndex].packetCount,
+                            probes[velocityIndex].fixedPointHelperCalls);
+                        continue;
+                    }
+
                     const auto& command = probes[velocityIndex].packetPrefix[3];
                     assert(command[0] == 0x0au && command[1] == 0x00u);
                     assert(command[3] <= 0x07u);
@@ -7613,13 +7646,17 @@ int main(int argc, char** argv) {
                         static_cast<unsigned>(command[3]));
                 }
 
-                // Changing velocity must not silently perturb the other four
-                // per-note command packets in this controlled fixture.
-                for (std::size_t packet = 0;
-                     packet < probes[0].packetPrefix.size(); ++packet) {
-                    if (packet != 3u)
-                        assert(probes[0].packetPrefix[packet] ==
-                               probes[1].packetPrefix[packet]);
+                // Compare non-velocity packets only when both anchors actually
+                // enter the note-specific path. A curve may suppress a low
+                // velocity entirely, in which case only the suppression result
+                // is meaningful for that anchor.
+                if (probes[0].noteDispatched && probes[1].noteDispatched) {
+                    for (std::size_t packet = 0;
+                         packet < probes[0].packetPrefix.size(); ++packet) {
+                        if (packet != 3u)
+                            assert(probes[0].packetPrefix[packet] ==
+                                   probes[1].packetPrefix[packet]);
+                    }
                 }
             }
 
