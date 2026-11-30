@@ -90,6 +90,20 @@ public:
             (void) address;
             (void) value;
         }
+
+        // P2/P3 and SFR 0x8E writes also control the external-device bus.
+        // current state is in context; previous values make edge-sensitive
+        // peripheral models deterministic without decoding undocumented pins.
+        virtual void onBusControlState(
+            const SoundHostBusContext& context,
+            std::uint8_t previousPort2,
+            std::uint8_t previousPort3,
+            std::uint8_t previousSoundBusMode) noexcept {
+            (void) context;
+            (void) previousPort2;
+            (void) previousPort3;
+            (void) previousSoundBusMode;
+        }
     };
 
     struct SoundCommandPacket {
@@ -1387,6 +1401,24 @@ public:
                 else if (!wasReleased && nowReleased)
                     soundDeviceResetReleased_ = true;
             }
+
+            if ((port == 2 || port == 3) && soundHostPeripheral_ != nullptr) {
+                SoundHostBusContext context{};
+                context.instructionPC = instructionPC;
+                context.machineCycle = elapsedMachineCycles_;
+                context.deviceIndex = soundHostCommandLatch_;
+                context.port2 = portPins_[2];
+                context.port3 = portPins_[3];
+                context.soundBusMode = internal_[0x8e];
+                context.ic51Selected = isIC51Selected();
+                context.soundDeviceResetReleased = soundDeviceResetReleased_;
+                const auto previousPort2 =
+                    port == 2 ? previousPins : portPins_[2];
+                const auto previousPort3 =
+                    port == 3 ? previousPins : portPins_[3];
+                soundHostPeripheral_->onBusControlState(
+                    context, previousPort2, previousPort3, internal_[0x8e]);
+            }
         } else {
             const auto previousValue = internal_[address];
             if (address == 0x36u || address == 0x37u)
@@ -1430,6 +1462,20 @@ public:
                 event.eventSequence = ++traceEventSequence_;
                 event.machineCycle = elapsedMachineCycles_;
                 ++soundBusModeWriteTraceCount_;
+
+                if (soundHostPeripheral_ != nullptr) {
+                    SoundHostBusContext context{};
+                    context.instructionPC = event.instructionPC;
+                    context.machineCycle = elapsedMachineCycles_;
+                    context.deviceIndex = soundHostCommandLatch_;
+                    context.port2 = portPins_[2];
+                    context.port3 = portPins_[3];
+                    context.soundBusMode = internal_[0x8e];
+                    context.ic51Selected = isIC51Selected();
+                    context.soundDeviceResetReleased = soundDeviceResetReleased_;
+                    soundHostPeripheral_->onBusControlState(
+                        context, portPins_[2], portPins_[3], previousValue);
+                }
             }
         }
     }
