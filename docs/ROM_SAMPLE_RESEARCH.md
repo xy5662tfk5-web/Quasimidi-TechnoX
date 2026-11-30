@@ -39,18 +39,17 @@ These are byte-layout observations, not proof of sample boundaries. The two acti
 
 Entropy and adjacent-byte statistics do not identify a PCM/ADPCM codec. In particular, do not infer sample rate, bit depth, signedness, channel count, loop points or sample offsets from these statistics alone.
 
-## 4. Firmware-staged IC51 blocks
+## 4. Firmware-staged IC51 block
 
-The IC4 startup path calls the bulk loader with R7=`0x48`. The four-byte records at `2*R7` resolve to these source blocks:
+Cold boot calls the IC4 bulk loader once with R7=`0x48`. The four-byte source/count header is read from physical IC51 bank 0, pointer-table entries 0x48 and 0x49:
 
 | IC51 bank | Source | Length |
 |---|---:|---:|
 | 0 | `0x3C64` | 13,647 bytes (`0x354F`) |
-| 1 | `0x295C` | 9,588 bytes (`0x2574`) |
 
-The bank-0 payload has approximately 5.00 bits/byte of Shannon entropy and 5,088 zero bytes; bank 1 has approximately 4.93 bits/byte and 3,653 zero bytes. These statistics show structured data, but do not identify a codec or prove that either block is PCM.
+The cold-boot machine trace records 13,651 IC51 bank-0 reads (four header bytes plus the 13,647-byte payload) and 64 bank-1 reads for descriptor-table data. The bank-1 values at pointer indexes 0x48 and 0x49 are descriptor addresses `0x295C` and `0x2574` (programs C/72 and C/73); they are **not** a second bulk-transfer header or a verified 9,588-byte startup payload.
 
-The IC4 lookup at `0xADDD` is read from the descrambled program ROM. All 256 entries match the emulator's low-byte address permutation. The 8032 integration test executes the firmware's real bank-0 transfer and checks every staged byte against the IC51 source payload, including the final physical write at `0xF5B2`.
+The IC4 lookup at `0xADDD` is read from the descrambled program ROM. All 256 entries match the emulator's low-byte address permutation. The 8032 integration test executes the firmware's real bank-0 transfer and checks every staged byte against the IC51 source payload, including the final physical write at `0xF5B2`. The generated 16-KiB snapshot is compared byte-for-byte with the emulated `0xC000–0xFFFF` window.
 
 This establishes how one startup resource block is copied into paged XDATA. The destination device, payload format, and relationship to the advertised waveform memory remain unknown.
 

@@ -166,7 +166,8 @@ def export_catalog(ic51_path, output_path, names_path=None, require_reference_id
     pointer_banks = []
     group_counts, group_ids, table_b_counts = Counter(), Counter(), Counter()
     stream_clear, stream_set = Counter(), Counter()
-    overlaps = []
+    startup_bulk_transfer_header = None
+    bank1_pointer_entries_48_49 = []
     for physical in range(2):
         bank = image[physical * BANK:(physical + 1) * BANK]
         records, pointers, streams = [], [], set()
@@ -197,15 +198,28 @@ def export_catalog(ic51_path, output_path, names_path=None, require_reference_id
                 group_ids[group["group_id"]] += 1
             stream_clear[variants["flag_0a_clear"]["status"]] += 1
             stream_set[variants["flag_0a_set"]["status"]] += 1
-        source, count = pointers[0x48], pointers[0x49]
-        end = source + count
-        overlaps.append({"pointer_bank": physical, "pointer_index_first": 0x48,
-                         "pointer_index_second": 0x49, "source_address": source,
-                         "byte_count": count, "exclusive_end": end,
-                         "same_words_are_also_descriptors": True,
-                         "first_descriptor_address": source, "second_descriptor_address": count,
-                         "descriptor_addresses_inside_block": sum(source <= x < end for x in pointers),
-                         "stream_pointers_inside_block": sum(source <= x["command_stream_pointer"] < end for x in records)})
+        if physical == 0:
+            source, count = pointers[0x48], pointers[0x49]
+            end = source + count
+            startup_bulk_transfer_header = {
+                "pointer_bank": 0,
+                "pointer_index_first": 0x48,
+                "pointer_index_second": 0x49,
+                "source_address": source,
+                "byte_count": count,
+                "exclusive_end": end,
+                "same_words_are_also_descriptor_pointers": True,
+                "descriptor_addresses_inside_source_range": sum(source <= x < end for x in pointers),
+                "stream_pointers_inside_source_range": sum(
+                    source <= x["command_stream_pointer"] < end for x in records),
+            }
+        else:
+            bank1_pointer_entries_48_49 = [
+                {"pointer_bank": 1, "pointer_index": index,
+                 "program_bank": "C", "program_number": index & 0x7f,
+                 "descriptor_address": pointers[index]}
+                for index in (0x48, 0x49)
+            ]
         pointer_banks.append({"pointer_bank": physical, "physical_image_offset": physical * BANK,
                               "pointer_count": 256, "distinct_descriptor_count": len(set(pointers)),
                               "descriptor_pointer_min": min(pointers), "descriptor_pointer_max": max(pointers),
@@ -248,7 +262,7 @@ def export_catalog(ic51_path, output_path, names_path=None, require_reference_id
                     "table_b_entry_count_distribution": counter_rows(table_b_counts),
                     "stream_status_flag_0a_clear": counter_rows(stream_clear),
                     "stream_status_flag_0a_set": counter_rows(stream_set),
-                    "boot_transfer_descriptor_overlap": overlaps},
+                    "startup_bulk_transfer_header": startup_bulk_transfer_header,\n                     "bank1_pointer_entries_48_49": bank1_pointer_entries_48_49},
         "pointer_banks": pointer_banks}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -272,10 +286,14 @@ def main():
         parser.exit(2, "IC51 catalog export failed: {}\n".format(exc))
     print("IC51 catalog: {} descriptors; stream starts {}".format(
         result["summary"]["descriptor_count"], result["summary"]["unique_stream_pointers_per_bank"]))
-    for row in result["summary"]["boot_transfer_descriptor_overlap"]:
-        print("bank{} 0x{:04X}+0x{:04X}: {} descriptor pointers and {} stream pointers inside".format(
-            row["pointer_bank"], row["source_address"], row["byte_count"],
-            row["descriptor_addresses_inside_block"], row["stream_pointers_inside_block"]))
+    header = result["summary"]["startup_bulk_transfer_header"]
+    print("startup bank0: 0x{:04X}+0x{:04X}: {} descriptor pointers and {} stream pointers inside".format(
+        header["source_address"], header["byte_count"],
+        header["descriptor_addresses_inside_source_range"],
+        header["stream_pointers_inside_source_range"]))
+    print("bank1 entries 0x48/0x49 are descriptors: {}".format(
+        [hex(row["descriptor_address"])
+         for row in result["summary"]["bank1_pointer_entries_48_49"]]))
     print("Output: {} bytes. PCM decoding was not performed.".format(args.output.stat().st_size))
 
 

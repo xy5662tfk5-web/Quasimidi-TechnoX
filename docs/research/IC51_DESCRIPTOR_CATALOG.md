@@ -18,16 +18,19 @@ Use \`--without-program-names\` to omit external Technox.ins labels, or \`--allo
 - A selected descriptor has an 8-byte fixed header, Table A, Table B, and a little-endian 16-bit command-stream pointer.
 - Both flag-0x0A stream interpretations are kept in the export. Raw fields remain raw; no audio semantics are invented.
 
-## Startup-header overlap
+## Startup header and pointer-table interpretation
 
-The words at pointer indexes 0x48 and 0x49 are also read by IC4's startup bulk loader as a four-byte source/count header. The export preserves both interpretations:
+Cold boot calls the IC4 bulk loader once with selector R7 = 0x48. In **physical IC51 bank 0 only**, pointer-table words 0x48 and 0x49 are consumed together as the four-byte source/count header:
 
-| Pointer bank | Source | Byte count | Descriptor addresses inside range | Stream starts inside range |
-|---|---:|---:|---:|---:|
-| 0 | 0x3C64 | 13,647 (0x354F) | 98 | 39 |
-| 1 | 0x295C | 9,588 (0x2574) | 78 | 20 |
+| Physical pointer bank | Source | Byte count | Exclusive end | Descriptor addresses inside source range | Stream starts inside source range |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0x3C64 | 13,647 (0x354F) | 0x71B3 | 98 | 39 |
 
-This overlap is structural evidence only. It does not prove the copied blocks are PCM or that these ranges are waveform addresses.
+Those same bank-0 words also parse as descriptor addresses 0x3C64 and 0x354F. This is an observed dual interpretation of the pointer-table words.
+
+In **physical bank 1**, the entries at indexes 0x48 and 0x49 are ordinary descriptors C/72 and C/73 at 0x295C and 0x2574. They are not a second startup source/count header. The cold-boot 8032 trace records 13,651 reads from bank 0 (four header bytes plus 13,647 payload bytes) and 64 reads from bank 1 for descriptor-table data.
+
+The copied bank-0 payload is reconstructed through IC4's address permutation and verified byte-for-byte in the 8032 test. It is not identified as PCM, and the destination device/codec semantics remain unknown.
 
 ## Validation on the reference IC51 image
 

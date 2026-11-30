@@ -53,15 +53,24 @@ class IC51ResourceCatalogExportTests(unittest.TestCase):
         self.assertEqual(doc["pointer_banks"][0]["programs"][0]["descriptor_address"], 0x24d4)
         self.assertEqual(doc["pointer_banks"][1]["programs"][0]["descriptor_address"], 0x0f5b)
 
-    def test_pointer_words_48_and_49_also_form_boot_transfer_headers(self):
+    def test_only_bank0_pointer_words_48_and_49_form_the_startup_header(self):
         with tempfile.TemporaryDirectory() as folder:
             doc = export_catalog(self.ic51, Path(folder) / "catalog.json", self.names)
-        rows = doc["summary"]["boot_transfer_descriptor_overlap"]
-        self.assertEqual([(x["source_address"], x["byte_count"]) for x in rows],
-                         [(0x3c64, 0x354f), (0x295c, 0x2574)])
-        self.assertTrue(all(x["same_words_are_also_descriptors"] for x in rows))
-        self.assertEqual([x["descriptor_addresses_inside_block"] for x in rows], [98, 78])
-        self.assertEqual([x["stream_pointers_inside_block"] for x in rows], [39, 20])
+        header = doc["summary"]["startup_bulk_transfer_header"]
+        self.assertEqual(header["pointer_bank"], 0)
+        self.assertEqual((header["source_address"], header["byte_count"]),
+                         (0x3c64, 0x354f))
+        self.assertEqual(header["exclusive_end"], 0x71b3)
+        self.assertTrue(header["same_words_are_also_descriptor_pointers"])
+        self.assertEqual(header["descriptor_addresses_inside_source_range"], 98)
+        self.assertEqual(header["stream_pointers_inside_source_range"], 39)
+
+        # In physical bank 1 the same pointer-table indexes are ordinary descriptors C/72 and C/73.
+        bank1 = doc["summary"]["bank1_pointer_entries_48_49"]
+        self.assertEqual([(x["pointer_index"], x["descriptor_address"]) for x in bank1],
+                         [(0x48, 0x295c), (0x49, 0x2574)])
+        self.assertEqual([(x["program_bank"], x["program_number"]) for x in bank1],
+                         [("C", 72), ("C", 73)])
 
     def test_rejects_wrong_image_size(self):
         with tempfile.TemporaryDirectory() as folder:
