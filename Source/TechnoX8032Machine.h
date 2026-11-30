@@ -69,6 +69,27 @@ public:
             (void) context;
             (void) value;
         }
+
+        // Optional bridge for the firmware-visible C000-FFFF memory window.
+        // A false read result leaves the machine's existing XDATA mirror in
+        // control; writes are observed while the mirror is always updated.
+        virtual bool readExternalSoundMemory(
+            const SoundHostBusContext& context,
+            std::uint16_t address,
+            std::uint8_t& value) noexcept {
+            (void) context;
+            (void) address;
+            (void) value;
+            return false;
+        }
+        virtual void writeExternalSoundMemory(
+            const SoundHostBusContext& context,
+            std::uint16_t address,
+            std::uint8_t value) noexcept {
+            (void) context;
+            (void) address;
+            (void) value;
+        }
     };
 
     struct SoundCommandPacket {
@@ -188,6 +209,7 @@ public:
         std::uint8_t port2 = 0xff;
         std::uint8_t port3 = 0xff;
         bool ic51Selected = false;
+        bool deliveredToPeripheral = false;
         std::uint64_t eventSequence = 0;
         std::uint64_t machineCycle = 0;
     };
@@ -200,6 +222,7 @@ public:
         std::uint8_t port2 = 0xff;
         std::uint8_t port3 = 0xff;
         bool ic51Selected = false;
+        bool responseFromPeripheral = false;
         std::uint64_t eventSequence = 0;
         std::uint64_t machineCycle = 0;
     };
@@ -1641,6 +1664,22 @@ public:
             return value;
         }
         if (isXdataRam(address)) {
+            auto value = xdata_[address];
+            bool responseFromPeripheral = false;
+            if (address >= 0xc000u && soundHostPeripheral_ != nullptr) {
+                SoundHostBusContext context{};
+                context.instructionPC = instructionPC;
+                context.machineCycle = elapsedMachineCycles_;
+                context.deviceIndex = soundHostCommandLatch_;
+                context.port2 = portPins_[2];
+                context.port3 = portPins_[3];
+                context.soundBusMode = internal_[0x8e];
+                context.ic51Selected = ic51Selected;
+                context.soundDeviceResetReleased = soundDeviceResetReleased_;
+                responseFromPeripheral =
+                    soundHostPeripheral_->readExternalSoundMemory(
+                        context, address, value);
+            }
             if (address >= 0xc000u) {
                 ++soundMemoryReadCount_;
                 const auto mode = static_cast<std::size_t>(internal_[0x8e] & 0x03u);
@@ -1654,16 +1693,16 @@ public:
                 const auto returnLow = readIndirect(static_cast<std::uint8_t>(stackPointer - 1u));
                 event.returnPC = static_cast<std::uint16_t>(
                     (static_cast<std::uint16_t>(returnHigh) << 8u) | returnLow);
-                event.value = xdata_[address];
+                event.value = value;
                 event.mode = static_cast<std::uint8_t>(mode);
                 event.port2 = portPins_[2];
                 event.port3 = portPins_[3];
                 event.ic51Selected = ic51Selected;
+                event.responseFromPeripheral = responseFromPeripheral;
                 event.eventSequence = ++traceEventSequence_;
                 event.machineCycle = elapsedMachineCycles_;
                 ++soundMemoryReadTraceCount_;
             }
-            const auto value = xdata_[address];
             if ((address >= 0x2900u && address <= 0x2bffu &&
                  address != 0x2b8bu && address != 0x2b8du) || address == 0x3098u ||
                 (address >= 0x0080u && address <= 0x00ffu) ||
@@ -1893,6 +1932,19 @@ public:
                 ++soundMemoryWritesByMode_[mode];
                 lastSoundMemoryWriteAddress_ = address;
                 lastSoundMemoryWriteValue_ = value;
+                SoundHostBusContext context{};
+                context.instructionPC =
+                    static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+                context.machineCycle = elapsedMachineCycles_;
+                context.deviceIndex = soundHostCommandLatch_;
+                context.port2 = portPins_[2];
+                context.port3 = portPins_[3];
+                context.soundBusMode = internal_[0x8e];
+                context.ic51Selected = ic51Selected;
+                context.soundDeviceResetReleased = soundDeviceResetReleased_;
+                if (soundHostPeripheral_ != nullptr)
+                    soundHostPeripheral_->writeExternalSoundMemory(
+                        context, address, value);
                 auto& event = soundMemoryWriteTrace_[
                     soundMemoryWriteTraceCount_ % soundMemoryWriteTrace_.size()];
                 event.address = address;
@@ -1901,7 +1953,8 @@ public:
                 event.port2 = portPins_[2];
                 event.port3 = portPins_[3];
                 event.ic51Selected = ic51Selected;
-                event.instructionPC = static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+                event.deliveredToPeripheral = soundHostPeripheral_ != nullptr;
+                event.instructionPC = context.instructionPC;
                 auto stackPointer = cpu_.registers().sp;
                 // AF05 saves R0 before the sound-RAM MOVX at AF10; skip that
                 // one stack byte to recover the caller return address.
