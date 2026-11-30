@@ -1,4 +1,5 @@
 #include "../Source/MASSResourceROM.h"
+#include "../Source/MASS2301ExternalTransferProjection.h"
 #include "../Source/MASSAudioEngine.h"
 #include "../Source/MASSOriginalVoiceProgramRuntime.h"
 #include "../Source/MASSFirmwarePitchParameterExecution.h"
@@ -2462,11 +2463,37 @@ void testActualIC51(const char* path) {
 }
 }
 
+
+void testMASS2301ExternalTransferProjection() {
+    const std::array<std::uint8_t, 3> payload{{0xa5u, 0x5au, 0xfdu}};
+    const auto allFlags = MASS2301ExternalTransferProjection::build(payload, 0x07u);
+    assert(allFlags.preTransferClearMask == 0u);
+    assert(allFlags.postTransferSetMask == 0x32u);
+    assert(allFlags.writes[0].address == 0xf9u);
+    assert(allFlags.writes[0].value == 0xa5u);
+    assert(allFlags.writes[1].address == 0xfau);
+    assert(allFlags.writes[1].value == 0x5au);
+    assert(allFlags.writes[2].address == 0xfbu);
+    assert(allFlags.writes[2].value == 0x05u);
+
+    const auto noFlags = MASS2301ExternalTransferProjection::build(payload, 0x00u);
+    assert(noFlags.preTransferClearMask == 0x32u);
+    assert(noFlags.postTransferSetMask ==
+           MASS2301ExternalTransferProjection::kPostTransferSetMask);
+
+    const auto mixedFlags = MASS2301ExternalTransferProjection::build(payload, 0x05u);
+    assert(mixedFlags.preTransferClearMask == 0x10u);
+    assert(mixedFlags.writes[0].value == payload[0]);
+    assert(mixedFlags.writes[1].value == payload[1]);
+    assert(mixedFlags.writes[2].value == 0x05u);
+}
+
 int main(int argc, char** argv) {
     testPointerTableAndPartMapping();
     testMASSPitchSlotGuardProjection();
     testMASS1EDDRecordRouteDecoder();
     testMASS0DCEExchangeDecoder();
+    testMASS2301ExternalTransferProjection();
     testMASS0DB7PacketBuilder();
     testMASS1EDDRecordPacketSequenceBuilder();
     testMASSFirmwarePitchSlotCorrectionProjection();
