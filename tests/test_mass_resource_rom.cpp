@@ -1330,6 +1330,54 @@ void testOriginalVoiceProgramRuntime(
     }
     assert(foundRuntimePacket);
 
+    // The transport queue stages complete packet batches before committing
+    // the IC51 cursor. Its payload is deliberately still opaque to the DSP.
+    runtime.rewindCommandStream(4, false);
+    MASSFirmwarePacketPlan staged{};
+    bool stagedFactoryPacket = false;
+    while (runtime.commandCursor(4, false) < normal->stream.commands.size()) {
+        if (!runtime.stageNextCommand(4, false, packetState, staged)) {
+            assert(runtime.queuedPacketCount(4) == 0u);
+            break;
+        }
+        if (staged.packetCount != 0u) {
+            stagedFactoryPacket = true;
+            break;
+        }
+    }
+    assert(stagedFactoryPacket);
+    assert(runtime.queuedPacketCount(4) == staged.packetCount);
+    const auto* queued = runtime.peekQueuedPacket(4);
+    assert(queued != nullptr);
+    assert(queued->bytes == staged.packets[0].bytes);
+    assert(runtime.consumeQueuedPacket(4));
+    assert(runtime.queuedPacketCount(4) + 1u == staged.packetCount);
+    while (runtime.consumeQueuedPacket(4)) {}
+    assert(runtime.peekQueuedPacket(4) == nullptr);
+
+    // A pitch command still requiring its IC4 interpolation snapshot is not
+    // consumed or enqueued by the transport handoff.
+    bool foundDeferredPitch = false;
+    for (std::size_t i = 0; i < normal->stream.commands.size(); ++i) {
+        if (normal->stream.commands[i].kind != MASSResourceCommandKind::pitchParameter)
+            continue;
+        runtime.rewindCommandStream(4, false);
+        for (std::size_t j = 0; j < i; ++j) {
+            MASSFirmwarePacketPlan ignored{};
+            if (!runtime.stageNextCommand(4, false, packetState, ignored))
+                break;
+        }
+        const auto cursorBefore = runtime.commandCursor(4, false);
+        MASSFirmwarePacketPlan deferred{};
+        if (!runtime.stageNextCommand(4, false, MASSFirmwareCommandBoundaryState{}, deferred) &&
+            runtime.commandCursor(4, false) == cursorBefore &&
+            runtime.queuedPacketCount(4) == 0u) {
+            foundDeferredPitch = true;
+            break;
+        }
+    }
+    assert(foundDeferredPitch);
+
     // Consume a real factory group-08 command from the selected voice cursor,
     // while injecting only the still-unresolved 1D2F address-boundary state
     // and a deterministic code-ROM image for the three MOVC table bytes.
