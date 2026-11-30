@@ -332,10 +332,13 @@ endif()
 
 # Factory SysEx import, 50 typed Performances, and IC51 program/voice binding.
 if (BUILD_TESTING)
-    add_executable(technox_performance_bank_tests
-        tests/test_performance_bank.cpp
+    juce_add_console_app(technox_performance_bank_tests
+        PRODUCT_NAME "TechnoX Performance Bank Tests"
     )
     juce_generate_juce_header(technox_performance_bank_tests)
+    target_sources(technox_performance_bank_tests PRIVATE
+        tests/test_performance_bank.cpp
+    )
     target_compile_features(technox_performance_bank_tests PRIVATE cxx_std_17)
     target_compile_options(technox_performance_bank_tests PRIVATE -UNDEBUG)
     target_link_libraries(technox_performance_bank_tests PRIVATE
