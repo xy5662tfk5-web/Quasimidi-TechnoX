@@ -1332,10 +1332,12 @@ void testOriginalVoiceProgramRuntime(
 
     // The transport queue stages complete packet batches before committing
     // the IC51 cursor. Its payload is deliberately still opaque to the DSP.
+    const auto* stagedResource = runtime.programForVoice(4, false);
+    assert(stagedResource != nullptr);
     runtime.rewindCommandStream(4, false);
     MASSFirmwarePacketPlan staged{};
     bool stagedFactoryPacket = false;
-    while (runtime.commandCursor(4, false) < normal->stream.commands.size()) {
+    while (runtime.commandCursor(4, false) < stagedResource->stream.commands.size()) {
         if (!runtime.stageNextCommand(4, false, packetState, staged)) {
             assert(runtime.queuedPacketCount(4) == 0u);
             break;
