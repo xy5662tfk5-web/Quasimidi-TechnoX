@@ -456,4 +456,13 @@ The four-byte IC4 host transaction is now delivered to the M.A.S.S. backend as a
 
 The real-ROM warm Note On test now compares all 549 machine-side packets against those received by the backend, including bytes, return PC, final machine cycle and all per-byte context fields. The test captures five event-specific packets followed by the 544-packet firmware-generated configuration sweep. This is software transport parity only: the external device identity, real ready response, sample-memory map and original DSP/audio interpretation remain unresolved.
 
-Implementation commits: a32c08b, c4d5e8d, f310d73, 4843dba, 329bb69, db96252. The live parity test is awaiting the current Intel CI run before it is marked validated.
+Implementation commits: a32c08b, c4d5e8d, f310d73, 4843dba, 329bb69, db96252. The live parity assertion passed in Intel CI run [46366569489](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46366569489), commit `de7cef449022731d4e00ad6f9592f3270c897748`. The run completed successfully: unit-tests job passed; x86_64 Configure and plugin-format build passed; the macOS Intel C++ regression/CTest step passed; the Catalina 10.15 deployment-target check passed; AU/VST3/Standalone packaging and artifact upload passed. This confirms the software transport and current Intel release build only—not original DSP semantics or factory-sample playback.
+
+
+## Current Intel release validation complete — 30 November 2026
+
+Branch head `de7cef449022731d4e00ad6f9592f3270c897748` completed Intel Actions run [46366569489](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46366569489) with overall conclusion `success`. The unit-test job passed its Python and C++ suites, including the real-ROM 8032 machine regression, IC51 decoder, M.A.S.S. foundation, SAM9407 candidate bootstrap/memory/sample-backend tests, MIDI router, Performance layer tests and panel/control regressions. The macOS Intel build job passed x86_64 configuration, AU/VST3/Standalone build, C++ regression/CTest tests, minimum macOS 10.15 deployment-target verification, packaging and artifact upload (`technox-intel-plugins`).
+
+The key live regression line is `IC4->M.A.S.S. atomic packet bridge: packets=549 backend-delta=549 parity=exact`. All 549 packets from the actual IC4 firmware path were received by the backend without changes to bytes or captured context. This closes the software transport handoff. It does not identify the receiving chip, decode the four-byte fields, replace synthetic ready responses with hardware captures, provide a factory waveform dump, or validate original audio rendering.
+
+Next blocker remains physical and data-dependent: identify the installed sound and waveform-memory chips and their bus/lane topology, acquire a verified waveform-memory image, decode one factory waveform and map it to one IC51 program before claiming authentic playback.

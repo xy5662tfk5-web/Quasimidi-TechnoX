@@ -34,7 +34,7 @@ Purpose: one authoritative work queue for the original-audio reconstruction. Thi
 
 The external synthesis candidate under comparison is **DREAM SAM9407**; the separate FX candidate is **ADSP-2105**. Neither device is confirmed on the TechnoX board. Do not bind the emulator to either chip until board markings or a hardware capture establish the actual parts and bus mapping.
 
-The following are still absent: a validated 8032-to-confirmed-sound-device host-port bridge, decoded full waveform store, original sample playback, proven original voice/filter/envelope behavior, and the separate original FX DSP implementation. `BasicMASSVoiceBackend` remains a generic diagnostic oscillator. Do not describe the plugin as an authentic-sounding TechnoX emulator until these components are implemented and compared with hardware/reference audio.
+The IC4-to-M.A.S.S. software transport bridge is now validated as byte- and context-exact for complete four-byte transactions. Its semantic mapping to a physically confirmed sound device remains absent. The following are still absent: a decoded full waveform store, original factory-sample playback, proven original voice/filter/envelope behavior, and the separate original FX DSP implementation. `BasicMASSVoiceBackend` remains a generic diagnostic oscillator. Do not describe the plugin as an authentic-sounding TechnoX emulator until these components are implemented and compared with hardware/reference audio.
 
 ## Remaining work — ordered by dependency
 
@@ -76,6 +76,7 @@ Status: **partially mapped at firmware level; physical device/protocol still unc
 
 - [x] Validate the offline merged trace collector and real-ROM fixture. Each retained IC51, host-window, FF10, external-sound-memory, P3 and SFR `0x8E` event carries a machine-wide sequence ID; the merger sorts by `(machineCycle,eventSequence)`, duplicate classifications of one physical write share the same ID, and the real-ROM regression passed in Actions run `45874257408`.
 - [x] Add a firmware-side IC51 command-to-packet planner and connect it to the per-voice command cursor. Recovered branches return exact four-byte packet sequences, pass through the `0x0DB7` `R4 & 0xBF` mask, and expose per-packet/final bit-`0x0C` latch state; non-emitting branches preserve the latch. Pitch and context-dependent branches remain explicit. All 512 factory entries are classified under both `firmwareFlag0A` variants; CI validation passed in run `45874257408`.
+- [x] Forward complete contiguous IC4 writes to `0x8000–0x8003` as one immutable four-byte transaction into the active M.A.S.S. backend, retaining all four per-byte bus contexts while preserving raw per-register callbacks. Reject non-contiguous partial sequences as packets. The real-ROM warm Note On regression compares all 549 machine-side transactions against backend delivery: exact bytes, return PC, cycle and all per-byte context fields. The five event packets and 544-packet firmware sweep remain semantically opaque. Validated by Intel CI run [46366569489](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46366569489), commit `de7cef449022731d4e00ad6f9592f3270c897748`.
 - [ ] Extend the report with focused boot/upload/Note On/Note Off/controller/FX windows and retain explicit labels for synthetic test responses. Same-cycle ordering is now recoverable from shared sequence IDs; the current fixture prints only the latest 256 merged entries.
 - [ ] Separate boot/configuration, external-memory load, Note On, Note Off, pitch, controller, and FX traffic using isolated stimuli.
 - [ ] Determine the four host-register meanings only from repeatable evidence; retain neutral register names until then.
@@ -131,11 +132,12 @@ Exit condition: FX1 and FX2 produce independently validated original behavior, n
 
 ### F. Integration and release validation
 
-Status: **test backend builds; authentic engine not release-ready**
+Status: **Intel AU/VST3/Standalone build and current regression workflow validated; authentic engine not release-ready**
 
 - [ ] Add golden tests for decoded waveform data, voice commands, playback timing, envelopes, pitch, modulation and FX.
 - [x] Run the full CTest/Python regression suite on the current audio-engine/test sources: Intel workflow 45862138151 completed successfully; CTest 11/11 passed, including waveform-memory view and dump-inspector tests, and the Python job passed.
 - [x] Build x86_64 Intel AU, VST3 and Standalone for macOS Monterey-compatible deployment; artifacts verified and uploaded by workflow 45862138151.
+- [x] Revalidate the live packet bridge on the current branch: Intel C++ build, full unit-test job, full macOS CTest regression step, Catalina 10.15 deployment-target check, AU/VST3/Standalone packaging and artifact upload all passed in workflow [46366569489](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46366569489), HEAD `de7cef449022731d4e00ad6f9592f3270c897748`.
 - [ ] Install/load the AU in Logic on the user's macOS Monterey system and compare real factory sounds against a physical TechnoX/reference captures.
 - [ ] Compare controlled notes/Performances against a physical TechnoX or trusted recordings. Record what is and is not matched.
 - [ ] Only then mark the sound engine authentic/complete.
