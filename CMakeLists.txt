@@ -311,6 +311,16 @@ if (BUILD_TESTING)
     )
 endif()
 
+
+# Regression tests for deterministic synthetic audition PCM generated from the
+# 76 factory-used Bank/Program identities. These are placeholders, not ROM data.
+if (BUILD_TESTING)
+    add_test(NAME technox_synthetic_bank_generator_tests
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_synthetic_technox_bank.py"
+    )
+endif()
+
 # Evidence-only structural tests for external Dream .94B reference banks.
 # This does not decode PCM or imply that TechnoX uses the .94B format.
 if (BUILD_TESTING)
