@@ -140,22 +140,45 @@ void testMASS1EDDRecordRouteDecoder() {
 }
 
 void testMASS0DCEExchangeDecoder() {
-    const std::array<std::uint8_t, 5> response{{0x11u, 0x22u, 0x33u, 0x84u, 0x55u}};
-    auto result = MASS0DCEExchangeDecoder::decode(false, 0x80u, response);
+    const std::array<std::uint8_t, 3> packetReadback{{0x22u, 0x33u, 0x84u}};
+    auto result = MASS0DCEExchangeDecoder::decode(
+        false, 0x80u, 0x11u, 0x55u, packetReadback);
     assert(result.controlWriteRequired && result.controlByte == 0xc0u);
-    assert(result.statusOffset4 == 0x55u);
-    assert(result.r5 == 0x11u && result.r2 == 0x22u);
-    assert(result.r3 == 0x33u && result.r4 == 0x84u);
+    assert(result.prePacketReadRequired && result.prePacketReadValue == 0x55u);
+    assert(result.r5 == 0x11u);
+    assert(result.r2 == 0x22u && result.r3 == 0x33u && result.r4 == 0x84u);
+    assert(result.finalInternalBit0C);
+    assert(result.operationCount == 6u);
+    assert(result.operations[0].kind == MASS0DCEBusOperationKind::write &&
+           result.operations[0].offset == 0x03u &&
+           result.operations[0].value == 0xc0u);
+    assert(result.operations[1].kind == MASS0DCEBusOperationKind::read &&
+           result.operations[1].offset == 0x02u &&
+           result.operations[1].value == 0x55u);
+    assert(result.operations[2].kind == MASS0DCEBusOperationKind::write &&
+           result.operations[2].offset == 0x00u &&
+           result.operations[2].value == 0x11u);
+    assert(result.operations[3].offset == 0x01u && result.operations[3].value == 0x22u);
+    assert(result.operations[4].offset == 0x02u && result.operations[4].value == 0x33u);
+    assert(result.operations[5].offset == 0x03u && result.operations[5].value == 0x84u);
 
-    result = MASS0DCEExchangeDecoder::decode(true, 0x00u, response);
+    result = MASS0DCEExchangeDecoder::decode(
+        true, 0x00u, 0x12u, 0x44u, packetReadback);
     assert(result.controlWriteRequired && result.controlByte == 0x40u);
-    assert(result.statusOffset4 == 0x55u);
-    assert(result.r5 == 0x11u && result.r2 == 0x22u);
-    assert(result.r3 == 0x33u && result.r4 == 0x84u);
+    assert(result.prePacketReadRequired && result.prePacketReadValue == 0x44u);
+    assert(!result.finalInternalBit0C);
 
-    result = MASS0DCEExchangeDecoder::decode(true, 0x80u, response);
-    assert(!result.controlWriteRequired);
-    assert(result.controlByte == 0x00u);
+    result = MASS0DCEExchangeDecoder::decode(
+        true, 0x80u, 0x21u, 0xffu, packetReadback);
+    assert(!result.controlWriteRequired && result.controlByte == 0x00u);
+    assert(!result.prePacketReadRequired);
+    assert(result.operationCount == 4u);
+    assert(result.operations[0].kind == MASS0DCEBusOperationKind::write &&
+           result.operations[0].offset == 0x00u &&
+           result.operations[0].value == 0x21u);
+    assert(result.operations[1].offset == 0x01u && result.operations[1].value == 0x22u);
+    assert(result.operations[2].offset == 0x02u && result.operations[2].value == 0x33u);
+    assert(result.operations[3].offset == 0x03u && result.operations[3].value == 0x84u);
 }
 
 void testMASS0DB7PacketBuilder() {

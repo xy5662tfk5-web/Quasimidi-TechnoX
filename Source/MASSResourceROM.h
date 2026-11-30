@@ -1285,36 +1285,74 @@ public:
     }
 };
 
+enum class MASS0DCEBusOperationKind : std::uint8_t {
+    read,
+    write
+};
+
+struct MASS0DCEBusOperation {
+    MASS0DCEBusOperationKind kind = MASS0DCEBusOperationKind::read;
+    std::uint8_t offset = 0;
+    std::uint8_t value = 0;
+};
+
 struct MASS0DCEExchangeResult {
     bool controlWriteRequired = false;
     std::uint8_t controlByte = 0;
-    std::uint8_t statusOffset4 = 0;
+    bool prePacketReadRequired = false;
+    std::uint8_t prePacketReadValue = 0;
+    std::array<MASS0DCEBusOperation, 6> operations{};
+    std::uint8_t operationCount = 0;
     std::uint8_t r5 = 0;
     std::uint8_t r2 = 0;
     std::uint8_t r3 = 0;
     std::uint8_t r4 = 0;
+    bool finalInternalBit0C = false;
 };
 
-// Models the observed 0x0DCE phase comparison and response-byte ordering.
-// responseOffsets are the values supplied by the external-window read path;
-// this does not fabricate a device response or assign status semantics.
+// Models the actual ordered 0x0DCE transaction at A0=0x80. On a phase
+// change it writes offset 3, then reads offset 2 once before the packet write.
+// It always writes the caller's R5 to offset 0 and reads offsets 1, 2, and 3
+// into R2, R3, and R4. No offset-4 read or peripheral response semantics are
+// inferred. packetReadback contains the values from the final offset 1..3 reads.
 class MASS0DCEExchangeDecoder {
 public:
     static MASS0DCEExchangeResult decode(
         bool currentInternalBit0C,
         std::uint8_t requestedR4,
-        const std::array<std::uint8_t, 5>& responseOffsets) noexcept {
-        const bool requestedPhase = (requestedR4 & 0x80u) != 0;
-        const bool changePhase = requestedPhase != currentInternalBit0C;
-        return {
-            changePhase,
-            static_cast<std::uint8_t>(changePhase ? (requestedPhase ? 0xc0u : 0x40u) : 0x00u),
-            responseOffsets[4],
-            responseOffsets[0],
-            responseOffsets[1],
-            responseOffsets[2],
-            responseOffsets[3]
+        std::uint8_t outgoingR5,
+        std::uint8_t prePacketOffset2Value,
+        const std::array<std::uint8_t, 3>& packetReadback) noexcept {
+        MASS0DCEExchangeResult result{};
+        const bool requestedPhase = (requestedR4 & 0x80u) != 0u;
+        result.controlWriteRequired = requestedPhase != currentInternalBit0C;
+        result.controlByte = result.controlWriteRequired
+            ? static_cast<std::uint8_t>(requestedPhase ? 0xc0u : 0x40u) : 0u;
+        result.prePacketReadRequired = result.controlWriteRequired;
+        result.prePacketReadValue = prePacketOffset2Value;
+        result.r5 = outgoingR5;
+        result.r2 = packetReadback[0];
+        result.r3 = packetReadback[1];
+        result.r4 = packetReadback[2];
+        result.finalInternalBit0C = requestedPhase;
+
+        const auto append = [&result](MASS0DCEBusOperationKind kind,
+                                      std::uint8_t offset,
+                                      std::uint8_t value) noexcept {
+            if (result.operationCount < result.operations.size()) {
+                result.operations[result.operationCount++] = {kind, offset, value};
+            }
         };
+
+        if (result.controlWriteRequired) {
+            append(MASS0DCEBusOperationKind::write, 0x03u, result.controlByte);
+            append(MASS0DCEBusOperationKind::read, 0x02u, prePacketOffset2Value);
+        }
+        append(MASS0DCEBusOperationKind::write, 0x00u, outgoingR5);
+        append(MASS0DCEBusOperationKind::read, 0x01u, packetReadback[0]);
+        append(MASS0DCEBusOperationKind::read, 0x02u, packetReadback[1]);
+        append(MASS0DCEBusOperationKind::read, 0x03u, packetReadback[2]);
+        return result;
     }
 };
 

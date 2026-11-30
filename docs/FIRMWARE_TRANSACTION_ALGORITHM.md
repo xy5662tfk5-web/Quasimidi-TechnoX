@@ -852,7 +852,7 @@ DPTR advances by six bytes per R5 index. R5 is decremented after each pair, star
 
 ### 24.2 Normal-pattern readback verification
 
-The next pass resets DPTR=0 and reads the same two phases through 0x0DCE for each R5 index. Returned R2/R3/R4 values are compared against the corresponding three code-memory bytes; the third byte is compared only in its low three bits because the high bit is used as the phase selector.
+The next pass resets DPTR=0 and reads the same two phases through 0x0DCE for each R5 index. Returned R2/R3/R4 values are compared against the corresponding three code-memory bytes; the third byte is compared only in its low three bits because the high bit is used as the phase selector. On a phase transition, 0x0DCE also performs its pre-packet read at offset 2; it does not read offset 4.
 
 Each mismatch branches to a JNZ instruction that jumps to itself, permanently trapping the firmware at that check. The routine therefore treats a readback mismatch as a fatal test failure, not as a retry/poll loop.
 
@@ -876,7 +876,7 @@ The firmware implements an indexed external data path with:
 - six data bytes per index, transferred as two three-byte phases;
 - phase selection carried in bit 7 of the third byte;
 - a control/strobe interaction at XDATA offset 3 using 0x40/0xC0;
-- readback of offsets 0–4 through 0x0DCE;
+- write of the index at offset 0 and readback of offsets 1–3 through 0x0DCE (with a pre-packet offset-2 read on phase transitions);
 - full write/readback tests using both normal and complemented patterns.
 
 This is strong evidence for a 256 x 6-byte external storage/register space or a hardware interface that emulates one. It is not yet proof that the space is audio-parameter RAM: the code is executing a diagnostic pattern test, and the actual receiver IC and its role still require board-level evidence.
@@ -909,7 +909,7 @@ The path at 0x0B3F–0x0BCD branches on bit 2 of the current record-control byte
 The 0x0B5C path is:
 
 1. Select A0=0x80.
-2. Compare internal bit 0x0D (requested phase) with bit 0x0C (remembered phase). If they differ, update bit 0x0C and write 0x40 or 0xC0 to XDATA offset 3. It then reads offset 4; the returned value is not retained by this routine.
+2. Compare internal bit 0x0D (requested phase) with bit 0x0C (remembered phase). If they differ, update bit 0x0C, write 0x40 or 0xC0 to XDATA offset 3, and read offset 2. The returned value is not retained by this routine.
 3. Write RAM[0x2B]-1 to XDATA offset 0, then read offsets 2 and 3.
 4. Form the two's-complement of the existing offset-2 / low-three-bits-of-offset-3 value, add the caller's R3/R4 value, and constrain the result. This is an arithmetic read/modify step, not a blind packet copy.
 5. Write RAM[0x2B] to offset 0, then write a newly encoded value to offset 1, transformed R3 to offset 2, and transformed R4 to offset 3. R4.7 is conditionally set from internal bit 0x0D; ACC.6 is cleared before the final write.
@@ -917,7 +917,7 @@ The 0x0B5C path is:
 
 This establishes a second, stateful transaction style on the same external window: the firmware can select one index, read existing data, compute a delta, and write a transformed value under the next index. The use of RAM[0x2B]-1 for the read phase and RAM[0x2B] for the write phase is explicit in the instruction stream.
 
-The relationship between this indexed delta update and the 256 x 6-byte boot diagnostic is now a key target. Both use the same XDATA offsets 0–4 and phase-control bits, but the semantic meaning of the indexed values (voice, Part, parameter, or another hardware resource) remains unassigned until this path is connected to its callers and the 0x7Cxx record fields.
+The relationship between this indexed delta update and the 256 x 6-byte boot diagnostic is now a key target. Both use the same XDATA offsets 0–3 and phase-control bits; the pre-packet read at offset 2 is the only extra read in the 0x0DCE phase-change path. The semantic meaning of the indexed values (voice, Part, parameter, or another hardware resource) remains unassigned until this path is connected to its callers and the 0x7Cxx record fields.
 
 
 ## 27. The eight-byte slot records feed a three-byte update/interpolation path
