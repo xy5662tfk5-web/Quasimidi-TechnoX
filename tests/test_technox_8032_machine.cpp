@@ -4299,6 +4299,8 @@ int main(int argc, char** argv) {
             std::uint8_t helperOutput = 0;
             std::size_t packetCount = 0;
             bool noteDispatched = false;
+            std::size_t partDispatchCount = 0;
+            std::array<std::uint8_t, 4> partEventIds{};
             std::array<std::array<std::uint8_t, 4>, 5> packets{};
         };
         constexpr std::array<std::uint8_t, 3> partVelocityCurves{{0u, 7u, 14u}};
@@ -4343,6 +4345,25 @@ int main(int argc, char** argv) {
                 result.inputVelocity = partVelocityAnchors[velocityIndex];
                 result.packetCount = packetCount;
 
+                // Capture the actual Part/event fan-out for this exact
+                // velocity-curve probe. In the factory Layer-2 Performance,
+                // PC 0x4256 has already been observed dispatching event IDs
+                // 0x0C and 0x0D; retain the snapshots here instead of assuming
+                // every curve/velocity anchor takes the same route.
+                for (std::size_t watchIndex = 0;
+                     watchIndex < firmwareMachine.instructionWatchCountForTesting();
+                     ++watchIndex) {
+                    const auto& event =
+                        firmwareMachine.instructionWatchAtForTesting(watchIndex);
+                    if (event.instructionPC != 0x4256u)
+                        continue;
+                    assert(result.partDispatchCount < result.partEventIds.size());
+                    assert(event.registers[5] == 0x40u);
+                    assert(event.registers[3] == result.inputVelocity);
+                    result.partEventIds[result.partDispatchCount++] =
+                        event.registers[7];
+                }
+
                 if (packetCount == 549u) {
                     result.noteDispatched = true;
                     assert(helperCalls > 0u);
@@ -4368,10 +4389,17 @@ int main(int argc, char** argv) {
                     assert(result.packets[3][1] == 0x00u);
                     assert(result.packets[3][3] <= 0x07u);
                     std::printf(
-                        "PART-VELOCITY-CURVE raw=%02X input=%02X helper2027=%02X packet4=%02X %02X %02X %02X\\n",
+                        "PART-VELOCITY-CURVE raw=%02X input=%02X helper2027=%02X "
+                        "dispatches=%zu events=",
                         static_cast<unsigned>(result.rawCurve),
                         static_cast<unsigned>(result.inputVelocity),
                         static_cast<unsigned>(result.helperOutput),
+                        result.partDispatchCount);
+                    for (std::size_t eventIndex = 0;
+                         eventIndex < result.partDispatchCount; ++eventIndex)
+                        std::printf("%s%02X", eventIndex == 0u ? "" : ",",
+                                    static_cast<unsigned>(result.partEventIds[eventIndex]));
+                    std::printf(" packet4=%02X %02X %02X %02X\\n",
                         static_cast<unsigned>(result.packets[3][0]),
                         static_cast<unsigned>(result.packets[3][1]),
                         static_cast<unsigned>(result.packets[3][2]),
@@ -4383,9 +4411,11 @@ int main(int argc, char** argv) {
                     assert(packetCount == 544u);
                     assert(helperCalls == 0u);
                     std::printf(
-                        "PART-VELOCITY-CURVE-SUPPRESSED raw=%02X input=%02X packets=%zu\\n",
+                        "PART-VELOCITY-CURVE-SUPPRESSED raw=%02X input=%02X "
+                        "packets=%zu dispatches=%zu\\n",
                         static_cast<unsigned>(result.rawCurve),
-                        static_cast<unsigned>(result.inputVelocity), packetCount);
+                        static_cast<unsigned>(result.inputVelocity), packetCount,
+                        result.partDispatchCount);
                 }
             }
 
