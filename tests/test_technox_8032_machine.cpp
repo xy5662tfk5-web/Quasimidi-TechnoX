@@ -7579,6 +7579,50 @@ int main(int argc, char** argv) {
             const auto fixLow = captureMasterVelocityNote(
                 "Master Fix / Note 64 velocity 50", 50u);
 
+            // Sweep the six intermediate documented Master Velocity modes.
+            // Keep the Part, program and pitch fixed, read each System value
+            // back over SysEx, and capture two additional velocity anchors.
+            // The exact byte pairs are emitted by the real IC4 ROM and are
+            // pinned after inspecting this first complete data-collection run.
+            constexpr std::array<std::uint8_t, 2> intermediateVelocityAnchors{{
+                32u, 96u
+            }};
+            for (std::uint8_t curve = 1u; curve < 7u; ++curve) {
+                writeMasterVelocityCurve(curve);
+                const auto readback = readMasterVelocityCurve("intermediate-curve");
+                assert(readback == curve);
+
+                std::array<MasterVelocityNoteProbe,
+                           intermediateVelocityAnchors.size()> probes{};
+                for (std::size_t velocityIndex = 0;
+                     velocityIndex < intermediateVelocityAnchors.size();
+                     ++velocityIndex) {
+                    probes[velocityIndex] = captureMasterVelocityNote(
+                        "Master velocity intermediate curve anchor",
+                        intermediateVelocityAnchors[velocityIndex]);
+                    const auto& command = probes[velocityIndex].packetPrefix[3];
+                    assert(command[0] == 0x0au && command[1] == 0x00u);
+                    assert(command[3] <= 0x07u);
+                    std::printf(
+                        "MASTER-CURVE-POINT curve=%u velocity=%u packet4=%02X %02X %02X %02X\\n",
+                        static_cast<unsigned>(curve),
+                        static_cast<unsigned>(probes[velocityIndex].inputVelocity),
+                        static_cast<unsigned>(command[0]),
+                        static_cast<unsigned>(command[1]),
+                        static_cast<unsigned>(command[2]),
+                        static_cast<unsigned>(command[3]));
+                }
+
+                // Changing velocity must not silently perturb the other four
+                // per-note command packets in this controlled fixture.
+                for (std::size_t packet = 0;
+                     packet < probes[0].packetPrefix.size(); ++packet) {
+                    if (packet != 3u)
+                        assert(probes[0].packetPrefix[packet] ==
+                               probes[1].packetPrefix[packet]);
+                }
+            }
+
             // Pin the firmware-observed Master Velocity Curve response.
             // Lin passes the two input velocities through to distinct values
             // in packet 4; Fix normalizes both inputs to the same command.
