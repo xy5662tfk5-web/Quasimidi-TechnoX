@@ -1349,13 +1349,16 @@ void testOriginalVoiceProgramRuntime(
     }
     assert(stagedFactoryPacket);
     assert(runtime.queuedPacketCount(4) == staged.packetCount);
-    const auto* queued = runtime.peekQueuedPacket(4);
-    assert(queued != nullptr);
-    assert(queued->bytes == staged.packets[0].bytes);
-    assert(runtime.consumeQueuedPacket(4));
-    assert(runtime.queuedPacketCount(4) + 1u == staged.packetCount);
-    while (runtime.consumeQueuedPacket(4)) {}
-    assert(runtime.peekQueuedPacket(4) == nullptr);
+    MASSFirmwareQueuedPacketBatch queuedBatch{};
+    assert(runtime.peekQueuedBatch(4, queuedBatch));
+    assert(runtime.queuedBatchCount(4) == 1u);
+    assert(queuedBatch.packetCount == staged.packetCount);
+    for (std::size_t i = 0; i < staged.packetCount; ++i)
+        assert(queuedBatch.packets[i].bytes == staged.packets[i].bytes);
+    assert(runtime.consumeQueuedBatch(4));
+    assert(runtime.queuedPacketCount(4) == 0u);
+    assert(runtime.queuedBatchCount(4) == 0u);
+    assert(!runtime.peekQueuedBatch(4, queuedBatch));
 
     // A pitch command still requiring its IC4 interpolation snapshot is not
     // consumed or enqueued by the transport handoff.
