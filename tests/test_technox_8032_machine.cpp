@@ -293,10 +293,12 @@ int main(int argc, char** argv) {
     peripheralMachine.writeExternal(0x8002u, 0x34u);
     peripheralMachine.writeExternal(0x8003u, 0x56u);
     assert(peripheral.writeCount == 4u);
+    constexpr std::array<std::uint8_t, 4> expectedPeripheralWrites{{
+        0x2au, 0x12u, 0x34u, 0x56u
+    }};
     for (std::size_t i = 0; i < 4u; ++i) {
         assert(peripheral.writes[i].registerIndex == i);
-        assert(peripheral.writes[i].value ==
-               std::array<std::uint8_t, 4>{{0x2au, 0x12u, 0x34u, 0x56u}}[i]);
+        assert(peripheral.writes[i].value == expectedPeripheralWrites[i]);
         assert(peripheral.writes[i].context.deviceIndex == 0x2au);
         assert(peripheral.writes[i].context.port2 == 0x19u);
         assert(peripheral.writes[i].context.port3 == 0x29u);
