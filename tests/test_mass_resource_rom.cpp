@@ -1368,6 +1368,12 @@ void testOriginalVoiceProgramRuntime(
             for (std::size_t commandIndex = 0;
                  commandIndex < pitchCommandIndex; ++commandIndex)
                 assert(runtime.nextCommand(4, false) != nullptr);
+            MASS1C61PitchExecutionSnapshot incompletePitchSnapshot{};
+            const auto pitchPreview = runtime.previewNextPitchCommand(
+                4, false, pitchFirmwareROM, incompletePitchSnapshot);
+            assert(pitchPreview.status ==
+                   MASS1C61PitchExecutionStatus::requiresInterpolationControlSnapshot);
+            assert(runtime.commandCursor(4, false) == pitchCommandIndex);
             const auto livePitch = runtime.planNextPitchCommand(
                 4, false, pitchFirmwareROM, pitchSnapshot);
             assert(livePitch.ready());
