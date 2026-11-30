@@ -6292,6 +6292,69 @@ int main(int argc, char** argv) {
         assert(firmwareMachine.soundCommandPacketCount() == note72OffPacketStart);
         assert(firmwareMachine.watchedCallCount(0x0db7u) == note72OffWriterStart);
 
+        // Exercise the alternate ACC.2-set route with a one-instruction test
+        // intervention after IC4 has fetched the live selected-slot byte at
+        // 0x2091 and immediately before JNB ACC.2 at 0x2092. This keeps the
+        // original ROM execution and all surrounding operands intact while
+        // forcing only the branch condition; it is not presented as a natural
+        // hardware capture or as a change to the ROM/XDATA fixture.
+        const auto note72Acc2SetPacketStart =
+            firmwareMachine.soundCommandPacketCount();
+        const auto note72Acc2SetCycleStart =
+            firmwareMachine.elapsedMachineCycles();
+        assert(firmwareMachine.scheduleAciaMidiBytes(
+            note72On.data(), note72On.size(), note72Acc2SetCycleStart));
+        const auto note72Acc2SetDeadline =
+            note72Acc2SetCycleStart + 7000000u;
+        bool forcedNote72Acc2Set = false;
+        bool sawNote72MultiPacketWriter = false;
+        std::size_t note72Acc2SetInstructions = 0;
+        while (firmwareMachine.elapsedMachineCycles() < note72Acc2SetDeadline) {
+            const auto pc = firmwareMachine.cpu().registers().pc;
+            if (pc == 0x2092u && !forcedNote72Acc2Set) {
+                auto& registers =
+                    firmwareMachine.cpuForTesting().registersForTesting();
+                registers.a = static_cast<std::uint8_t>(registers.a | 0x04u);
+                assert(firmwareMachine.step() == MCS51StepResult::executed);
+                // JNB ACC.2 must fall through to the multi-packet block.
+                assert(firmwareMachine.cpu().registers().pc == 0x2095u);
+                forcedNote72Acc2Set = true;
+            } else {
+                if (pc >= 0x20ccu && pc <= 0x210bu)
+                    sawNote72MultiPacketWriter = true;
+                assert(firmwareMachine.step() == MCS51StepResult::executed);
+            }
+            ++note72Acc2SetInstructions;
+        }
+        assert(!firmwareMachine.cpuFaulted());
+        assert(forcedNote72Acc2Set);
+        assert(sawNote72MultiPacketWriter);
+        const auto note72Acc2SetPacketEnd =
+            firmwareMachine.soundCommandPacketCount();
+        const auto note72Acc2SetPacketDelta =
+            note72Acc2SetPacketEnd - note72Acc2SetPacketStart;
+        // The short route emits one final packet; ACC.2-set replaces that
+        // route with the two ordinary packets and optionally the 0x0A packet.
+        assert(note72Acc2SetPacketDelta >= 550u &&
+               note72Acc2SetPacketDelta <= 551u);
+        std::size_t note72Acc2SetMultiPacketCount = 0;
+        for (std::size_t index = note72Acc2SetPacketStart;
+             index < note72Acc2SetPacketEnd; ++index) {
+            const auto& packet = firmwareMachine.soundCommandPacketAt(index);
+            if (packet.instructionPC >= 0x20ccu &&
+                packet.instructionPC <= 0x210bu) {
+                ++note72Acc2SetMultiPacketCount;
+                for (std::size_t byte = 1; byte < packet.byteContext.size(); ++byte)
+                    assert(packet.byteContext[byte].machineCycle >=
+                           packet.byteContext[byte - 1u].machineCycle);
+            }
+        }
+        assert(note72Acc2SetMultiPacketCount >= 2u);
+        std::printf("NOTE72 ACC.2-set injected branch: instructions=%zu "
+                    "packets=+%zu multiPackets=%zu forcedAt=2092 -> 2095\n",
+                    note72Acc2SetInstructions, note72Acc2SetPacketDelta,
+                    note72Acc2SetMultiPacketCount);
+
         // Differentially change only the Common mode selector. The earlier
         // Layer 2 pass used a synthetic read override at 0x7BD5=1 and produced
         // event IDs 0x0C/0x0D. Single mode must retain only event 0x0C.
