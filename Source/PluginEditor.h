@@ -16,8 +16,9 @@ public:
 
 private:
     enum class DragTarget { none, volume, parameter, value };
-    enum class EditorPage { main, editFunctionMenu, editPart, editSystem };
+    enum class EditorPage { main, editFunctionMenu, editPart, editSystem, sampleBank };
     void timerCallback() override;
+    void showSampleBankFolderChooser();
     void updateFromDrag(float y);
     void selectNextParameter(int delta);
     void changeSelectedValue(int delta);
@@ -33,6 +34,7 @@ private:
     int currentPartDisplayNumber() const noexcept;
     QuasimidiTechnoXAudioProcessor& audioProcessor;
     std::unique_ptr<juce::Drawable> frontPanel;
+    std::unique_ptr<juce::FileChooser> sampleBankChooser;
     DragTarget dragTarget = DragTarget::none;
     float dragStartY = 0.0f;
     float parameterDragStartIndex = 0.0f;

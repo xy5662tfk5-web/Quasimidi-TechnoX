@@ -160,12 +160,23 @@ QuasimidiTechnoXAudioProcessor::QuasimidiTechnoXAudioProcessor()
         if (!mapLoaded) {
             clearSAM9407SampleMap();
             unloadWaveformMemoryFile();
+            sampleBankStatus.store(static_cast<int>(
+                waveformLoaded ? SampleBankStatus::invalidMap : SampleBankStatus::invalidWaveform),
+                std::memory_order_release);
             juce::Logger::writeToLog(
                 "TechnoX SampleBank ignored: waveform/map pair failed validation.");
         } else {
+            activeSampleBankDirectory = sampleBankDirectory;
+            sampleBankStatus.store(static_cast<int>(SampleBankStatus::loaded),
+                                    std::memory_order_release);
             juce::Logger::writeToLog(
                 "TechnoX external SampleBank loaded from user Application Support.");
         }
+    } else if (capturedWaveformFile.existsAsFile() || capturedMapFile.existsAsFile()) {
+        sampleBankStatus.store(static_cast<int>(SampleBankStatus::missingFiles),
+                               std::memory_order_release);
+        juce::Logger::writeToLog(
+            "TechnoX SampleBank not loaded: both waveforms.raw and sample_map.json are required.");
     }
 }
 
@@ -225,6 +236,7 @@ bool QuasimidiTechnoXAudioProcessor::loadWaveformMemoryFile(const juce::File& fi
     // the stable view object to the backend. The caller must keep audio stopped.
     waveformMemoryView = candidateView;
     waveformMemoryFile = std::move(mappedFile);
+    sampleBankWaveformBytes.store(mappedSize, std::memory_order_release);
     massEngine.setWaveformMemoryView(&waveformMemoryView);
     return true;
 }
@@ -235,6 +247,7 @@ void QuasimidiTechnoXAudioProcessor::unloadWaveformMemoryFile() noexcept
     massEngine.setWaveformMemoryView(nullptr);
     waveformMemoryView.detach();
     waveformMemoryFile.reset();
+    sampleBankWaveformBytes.store(0, std::memory_order_release);
 }
 
 bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& file)
@@ -449,6 +462,7 @@ bool QuasimidiTechnoXAudioProcessor::loadSAM9407SampleMapFile(const juce::File& 
     sampleMapHasWaveformIntegrityMetadata = candidateHasWaveformIntegrityMetadata;
     sampleMapExpectedWaveformByteCount = candidateWaveformByteCount;
     sampleMapExpectedWaveformSHA256 = candidateWaveformSHA256;
+    sampleBankMappingCount.store(parsedCount, std::memory_order_release);
     return true;
 }
 
@@ -459,13 +473,87 @@ void QuasimidiTechnoXAudioProcessor::clearSAM9407SampleMap() noexcept
     sampleMapHasWaveformIntegrityMetadata = false;
     sampleMapExpectedWaveformByteCount = 0;
     sampleMapExpectedWaveformSHA256.clear();
+    sampleBankMappingCount.store(0, std::memory_order_release);
 }
 
 std::size_t QuasimidiTechnoXAudioProcessor::getSAM9407SampleMappingCount() const noexcept
 {
-    const auto* backend =
-        dynamic_cast<const technox::SAM9407VoiceBackend*>(voiceBackend.get());
-    return backend != nullptr ? backend->sampleMappingCount() : 0u;
+    return sampleBankMappingCount.load(std::memory_order_acquire);
+}
+
+juce::File QuasimidiTechnoXAudioProcessor::getDefaultSampleBankDirectory() const
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Quasimidi TechnoX").getChildFile("SampleBank");
+}
+
+juce::File QuasimidiTechnoXAudioProcessor::getSampleBankDirectoryForDisplay() const
+{
+    return activeSampleBankDirectory.isDirectory()
+        ? activeSampleBankDirectory : getDefaultSampleBankDirectory();
+}
+
+bool QuasimidiTechnoXAudioProcessor::loadSampleBankFromDirectory(
+    const juce::File& directory)
+{
+    if (!directory.isDirectory()) {
+        sampleBankStatus.store(static_cast<int>(SampleBankStatus::missingFiles),
+                               std::memory_order_release);
+        return false;
+    }
+
+    // Sample mappings and the memory-mapped backing image are read directly by
+    // the audio callback. Pause processing and take JUCE's callback lock before
+    // replacing either object, so no voice can retain a pointer into an unmapped file.
+    suspendProcessing(true);
+    bool loaded = false;
+    {
+        const juce::ScopedLock callbackLock(getCallbackLock());
+        clearSAM9407SampleMap();
+        unloadWaveformMemoryFile();
+
+        const auto waveform = directory.getChildFile("waveforms.raw");
+        const auto map = directory.getChildFile("sample_map.json");
+        if (!waveform.existsAsFile() || !map.existsAsFile()) {
+            sampleBankStatus.store(static_cast<int>(SampleBankStatus::missingFiles),
+                                   std::memory_order_release);
+        } else if (!loadWaveformMemoryFile(waveform)) {
+            sampleBankStatus.store(static_cast<int>(SampleBankStatus::invalidWaveform),
+                                   std::memory_order_release);
+        } else if (!loadSAM9407SampleMapFile(map)) {
+            clearSAM9407SampleMap();
+            unloadWaveformMemoryFile();
+            sampleBankStatus.store(static_cast<int>(SampleBankStatus::invalidMap),
+                                   std::memory_order_release);
+        } else {
+            activeSampleBankDirectory = directory;
+            sampleBankStatus.store(static_cast<int>(SampleBankStatus::loaded),
+                                   std::memory_order_release);
+            loaded = true;
+        }
+    }
+    suspendProcessing(false);
+    return loaded;
+}
+
+bool QuasimidiTechnoXAudioProcessor::rescanSampleBank()
+{
+    const auto directory = getSampleBankDirectoryForDisplay();
+    return loadSampleBankFromDirectory(directory);
+}
+
+void QuasimidiTechnoXAudioProcessor::unloadSampleBank()
+{
+    suspendProcessing(true);
+    {
+        const juce::ScopedLock callbackLock(getCallbackLock());
+        clearSAM9407SampleMap();
+        unloadWaveformMemoryFile();
+        activeSampleBankDirectory = {};
+        sampleBankStatus.store(static_cast<int>(SampleBankStatus::notLoaded),
+                               std::memory_order_release);
+    }
+    suspendProcessing(false);
 }
 
 void QuasimidiTechnoXAudioProcessor::initialisePartStates()

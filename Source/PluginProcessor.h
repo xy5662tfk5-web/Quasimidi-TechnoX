@@ -19,6 +19,8 @@ enum class MidiRoutingMode : int { performanceOmni = 0, partChannels = 1 };
 class QuasimidiTechnoXAudioProcessor final : public juce::AudioProcessor
 {
 public:
+    enum class SampleBankStatus : int { notLoaded = 0, loaded = 1, missingFiles = 2, invalidWaveform = 3, invalidMap = 4 };
+
     QuasimidiTechnoXAudioProcessor();
     ~QuasimidiTechnoXAudioProcessor() override = default;
 
@@ -82,6 +84,17 @@ public:
     bool loadSAM9407SampleMapFile(const juce::File& file);
     void clearSAM9407SampleMap() noexcept;
     std::size_t getSAM9407SampleMappingCount() const noexcept;
+    juce::File getDefaultSampleBankDirectory() const;
+    juce::File getSampleBankDirectoryForDisplay() const;
+    bool loadSampleBankFromDirectory(const juce::File& directory);
+    bool rescanSampleBank();
+    void unloadSampleBank();
+    SampleBankStatus getSampleBankStatus() const noexcept {
+        return static_cast<SampleBankStatus>(sampleBankStatus.load(std::memory_order_acquire));
+    }
+    std::size_t getSampleBankWaveformBytes() const noexcept {
+        return sampleBankWaveformBytes.load(std::memory_order_acquire);
+    }
     bool hasWaveformMemoryFile() const noexcept { return waveformMemoryView.isAttached(); }
     std::size_t getWaveformMemoryFileSize() const noexcept { return waveformMemoryView.sizeInBytes(); }
 
@@ -99,6 +112,10 @@ private:
     juce::String sampleMapExpectedWaveformSHA256;
     std::size_t sampleMapExpectedWaveformByteCount = 0;
     bool sampleMapHasWaveformIntegrityMetadata = false;
+    juce::File activeSampleBankDirectory;
+    std::atomic<int> sampleBankStatus{static_cast<int>(SampleBankStatus::notLoaded)};
+    std::atomic<std::size_t> sampleBankMappingCount{0};
+    std::atomic<std::size_t> sampleBankWaveformBytes{0};
     technox::MASSIC51ExternalSoundMemoryImage externalSoundMemoryImage;
     technox::MASSResourceProgramCatalog resourceProgramCatalog;
     technox::MASSFX1ResourceCatalog resourceFX1Catalog;

@@ -103,7 +103,7 @@ QuasimidiTechnoXAudioProcessorEditor::QuasimidiTechnoXAudioProcessorEditor(
                                static_cast<int>(BinaryData::technox_front_panel_svgSize)));
     if (svg != nullptr)
         frontPanel = juce::Drawable::createFromSVG(*svg);
-    setSize(1200, 132);
+    setSize(1200, 430);
     setResizable(false, false);
     lastRoutingMode = audioProcessor.getMidiRoutingMode();
     lastPerformanceIndex = audioProcessor.getCurrentProgram();
@@ -136,7 +136,7 @@ void QuasimidiTechnoXAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xffc6cbd1));
     if (frontPanel != nullptr)
-        frontPanel->drawWithin(g, getLocalBounds().toFloat(),
+        frontPanel->drawWithin(g, juce::Rectangle<float>(0.0f, 0.0f, 1200.0f, 132.0f),
                                juce::RectanglePlacement::stretchToFit, 1.0f);
 
     // Static panel lettering follows the original SVG's exact coordinates,
@@ -168,7 +168,28 @@ void QuasimidiTechnoXAudioProcessorEditor::paint(juce::Graphics& g)
 
     juce::String line1;
     juce::String line2;
-    if (page == EditorPage::editPart) {
+    if (page == EditorPage::sampleBank) {
+        line1 = "SAMPLE BANK";
+        switch (audioProcessor.getSampleBankStatus()) {
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::loaded:
+                line2 = juce::String(audioProcessor.getSAM9407SampleMappingCount())
+                    + " PROGRAMS READY";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::missingFiles:
+                line2 = "BOTH FILES REQUIRED";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::invalidWaveform:
+                line2 = "WAVEFORM REJECTED";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::invalidMap:
+                line2 = "MAP REJECTED";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::notLoaded:
+            default:
+                line2 = "NO BANK LOADED";
+                break;
+        }
+    } else if (page == EditorPage::editPart) {
         const int raw = currentPartParameterRaw(
             static_cast<technox::PartParameter>(selectedParameter));
         const int shown = raw < 0 || descriptor == nullptr
@@ -242,6 +263,80 @@ void QuasimidiTechnoXAudioProcessorEditor::paint(juce::Graphics& g)
     drawPointer(kParameterX, parameterDialNormalized, 21.0f);
     drawPointer(kValueX, valueDialNormalized, 21.0f);
     drawPointer(kVolumeX, audioProcessor.getOutputGain(), 14.0f);
+
+    // A small utility strip lives below the original hardware panel, leaving
+    // its 1200 x 132 artwork and control hit targets unchanged.
+    g.setColour(juce::Colour(0xffaeb5bd));
+    g.fillRect(0, 132, 1200, 38);
+    const auto drawTab = [&g](juce::Rectangle<float> bounds,
+                              const juce::String& label, bool selected) {
+        g.setColour(selected ? juce::Colour(0xff263642) : juce::Colour(0xff56636d));
+        g.fillRoundedRectangle(bounds, 5.0f);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions{}.withHeight(13.0f).withStyle("Bold")));
+        g.drawText(label, bounds.toNearestInt(), juce::Justification::centred);
+    };
+    drawTab({ 18.0f, 137.0f, 132.0f, 28.0f }, "PANEL",
+            page != EditorPage::sampleBank);
+    drawTab({ 160.0f, 137.0f, 174.0f, 28.0f }, "SAMPLE BANK",
+            page == EditorPage::sampleBank);
+
+    if (page == EditorPage::sampleBank) {
+        g.setColour(juce::Colour(0xffe1e5e9));
+        g.fillRoundedRectangle(24.0f, 184.0f, 1152.0f, 226.0f, 10.0f);
+        g.setColour(juce::Colour(0xff28343d));
+        g.drawRoundedRectangle(24.0f, 184.0f, 1152.0f, 226.0f, 10.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions{}.withHeight(18.0f).withStyle("Bold")));
+        g.drawText("EXTERNAL PCM SAMPLE MEMORY", 48, 198, 520, 26,
+                   juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions{}.withHeight(14.0f)));
+        const auto status = audioProcessor.getSampleBankStatus();
+        juce::String statusText;
+        switch (status) {
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::loaded:
+                statusText = "LOADED - " +
+                    juce::String(audioProcessor.getSAM9407SampleMappingCount()) +
+                    " program mappings / " +
+                    juce::String(static_cast<int>(
+                        audioProcessor.getSampleBankWaveformBytes() / 1024u)) + " KB PCM";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::missingFiles:
+                statusText = "NOT LOADED - select a folder containing both required files.";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::invalidWaveform:
+                statusText = "LOAD FAILED - waveforms.raw is not a valid memory image.";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::invalidMap:
+                statusText = "LOAD FAILED - sample_map.json failed validation.";
+                break;
+            case QuasimidiTechnoXAudioProcessor::SampleBankStatus::notLoaded:
+            default:
+                statusText = "NO EXTERNAL SAMPLE BANK IS CURRENTLY LOADED.";
+                break;
+        }
+        g.setColour(juce::Colour(0xff263642));
+        g.drawText(statusText, 48, 236, 1080, 24, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xff65727c));
+        g.setFont(juce::Font(juce::FontOptions{}.withHeight(12.0f)));
+        g.drawText("FOLDER: " + audioProcessor.getSampleBankDirectoryForDisplay().getFullPathName(),
+                   48, 268, 1080, 22, juce::Justification::centredLeft);
+
+        const auto drawAction = [&g](juce::Rectangle<float> bounds,
+                                     const juce::String& label, bool primary) {
+            g.setColour(primary ? juce::Colour(0xff244c63) : juce::Colour(0xff56636d));
+            g.fillRoundedRectangle(bounds, 6.0f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::Font(juce::FontOptions{}.withHeight(14.0f).withStyle("Bold")));
+            g.drawText(label, bounds.toNearestInt(), juce::Justification::centred);
+        };
+        drawAction({ 48.0f, 332.0f, 178.0f, 46.0f }, "LOAD FOLDER", true);
+        drawAction({ 242.0f, 332.0f, 178.0f, 46.0f }, "RESCAN", false);
+        drawAction({ 436.0f, 332.0f, 178.0f, 46.0f }, "UNLOAD", false);
+        g.setColour(juce::Colour(0xff65727c));
+        g.setFont(juce::Font(juce::FontOptions{}.withHeight(11.0f)));
+        g.drawText("Synthetic audition PCM is separate from factory IC4 / IC51 firmware and Performance SysEx.",
+                   638, 342, 500, 24, juce::Justification::centredLeft);
+    }
 
 }
 
@@ -400,6 +495,30 @@ void QuasimidiTechnoXAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
     dragTarget = DragTarget::none;
     const auto p = e.getEventRelativeTo(this).position;
+
+    if (p.y >= 132.0f && p.y <= 170.0f) {
+        if (p.x >= 18.0f && p.x <= 150.0f)
+            page = EditorPage::main;
+        else if (p.x >= 160.0f && p.x <= 334.0f)
+            page = EditorPage::sampleBank;
+        syncDialsFromCurrentSelection();
+        repaint();
+        return;
+    }
+
+    if (page == EditorPage::sampleBank) {
+        if (p.y >= 332.0f && p.y <= 378.0f) {
+            if (p.x >= 48.0f && p.x <= 226.0f)
+                showSampleBankFolderChooser();
+            else if (p.x >= 242.0f && p.x <= 420.0f)
+                audioProcessor.rescanSampleBank();
+            else if (p.x >= 436.0f && p.x <= 614.0f)
+                audioProcessor.unloadSampleBank();
+            repaint();
+        }
+        return;
+    }
+
     const auto insideKnob = [&p](float cx, float cy, float radius) {
         return p.getDistanceFrom(juce::Point<float>(cx, cy)) <= radius;
     };
@@ -537,6 +656,26 @@ void QuasimidiTechnoXAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
         }
         repaint();
     }
+}
+
+void QuasimidiTechnoXAudioProcessorEditor::showSampleBankFolderChooser()
+{
+    sampleBankChooser = std::make_unique<juce::FileChooser>(
+        "Choose a TechnoX SampleBank folder",
+        audioProcessor.getDefaultSampleBankDirectory(),
+        juce::String());
+
+    const juce::Component::SafePointer<QuasimidiTechnoXAudioProcessorEditor> safeThis(this);
+    const auto flags = juce::FileBrowserComponent::openMode |
+                       juce::FileBrowserComponent::canSelectDirectories;
+    sampleBankChooser->launchAsync(flags, [safeThis](const juce::FileChooser& chooser) {
+        if (safeThis == nullptr)
+            return;
+        const auto selectedFolder = chooser.getResult();
+        if (selectedFolder.isDirectory())
+            safeThis->audioProcessor.loadSampleBankFromDirectory(selectedFolder);
+        safeThis->repaint();
+    });
 }
 
 void QuasimidiTechnoXAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
