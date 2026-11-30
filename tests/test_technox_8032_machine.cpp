@@ -266,6 +266,7 @@ int main(int argc, char** argv) {
     }};
     std::array<bool, 4> bridgeRegisterWritesSeen{};
     std::array<bool, 7> bridgeKindsSeen{};
+    bool mode2FF10MemoryWriteSeen = false;
     for (std::uint64_t sequence = 0;
          sequence < bridgeBackend->firmwarePeripheralEventCount(); ++sequence) {
         const auto* event = bridgeBackend->firmwarePeripheralEventAt(sequence);
@@ -283,9 +284,8 @@ int main(int argc, char** argv) {
                 bridgeKindsSeen[1] = true;
                 break;
             case technox::MASSFirmwarePeripheralEventKind::ff10Write:
+                // In bus mode 1, FF10 is the device data port.
                 if (event->value == 0x5au && event->context.soundBusMode == 0x01u)
-                    bridgeKindsSeen[2] = true;
-                if (event->value == 0x73u && event->context.soundBusMode == 0x02u)
                     bridgeKindsSeen[2] = true;
                 break;
             case technox::MASSFirmwarePeripheralEventKind::ff10Read:
@@ -293,9 +293,17 @@ int main(int argc, char** argv) {
                 bridgeKindsSeen[3] = true;
                 break;
             case technox::MASSFirmwarePeripheralEventKind::externalMemoryWrite:
-                assert(event->addressOrRegister == 0xc123u);
-                assert(event->value == 0x76u);
-                bridgeKindsSeen[4] = true;
+                if (event->addressOrRegister == 0xc123u && event->value == 0x76u) {
+                    bridgeKindsSeen[4] = true;
+                } else if (event->addressOrRegister == 0xff10u &&
+                           event->value == 0x73u &&
+                           event->context.soundBusMode == 0x02u) {
+                    // In bus mode 2, FF10 aliases the external sound-memory
+                    // aperture; it must not be reported as an FF10 data-port write.
+                    mode2FF10MemoryWriteSeen = true;
+                } else {
+                    assert(false);
+                }
                 break;
             case technox::MASSFirmwarePeripheralEventKind::externalMemoryRead:
                 assert(!event->responseProvided);
@@ -310,6 +318,7 @@ int main(int argc, char** argv) {
         assert(seen);
     for (const auto seen : bridgeRegisterWritesSeen)
         assert(seen);
+    assert(mode2FF10MemoryWriteSeen);
 
     // External hardware can independently drive GPIO input pins while the
     // CPU-visible output latch remains unchanged (P1.3/P1.5 on IC4).
