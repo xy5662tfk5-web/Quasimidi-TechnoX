@@ -1665,26 +1665,23 @@ public:
                 soundHostPeripheral_ != nullptr &&
                 soundHostPeripheral_->tryReadFF10DataPort(
                     context, event.value);
-            if (!responseFromPeripheral) {
-                if ((internal_[0x8e] & 0x03u) == 0x02u)
-                    ; // Unhandled memory-mode reads continue through XDATA below.
-                else
-                    event.value = soundDeviceResponse_;
-            }
+            if (!responseFromPeripheral &&
+                (internal_[0x8e] & 0x03u) != 0x02u)
+                event.value = soundDeviceResponse_;
             if (responseFromPeripheral ||
                 (internal_[0x8e] & 0x03u) != 0x02u) {
-            event.instructionPC = context.instructionPC;
-            event.stackReturnPC = currentStackReturnPC();
-            event.port2 = context.port2;
-            event.port3 = context.port3;
-            event.soundBusMode = context.soundBusMode;
-            event.ic51Selected = context.ic51Selected;
-            event.soundDeviceResetReleased = context.soundDeviceResetReleased;
-            event.responseFromPeripheral = responseFromPeripheral;
-            event.eventSequence = ++traceEventSequence_;
-            event.machineCycle = context.machineCycle;
-            ++ff10ReadCount_;
-            return event.value;
+                event.instructionPC = context.instructionPC;
+                event.stackReturnPC = currentStackReturnPC();
+                event.port2 = context.port2;
+                event.port3 = context.port3;
+                event.soundBusMode = context.soundBusMode;
+                event.ic51Selected = context.ic51Selected;
+                event.soundDeviceResetReleased = context.soundDeviceResetReleased;
+                event.responseFromPeripheral = responseFromPeripheral;
+                event.eventSequence = ++traceEventSequence_;
+                event.machineCycle = context.machineCycle;
+                ++ff10ReadCount_;
+                return event.value;
             }
         }
         for (std::size_t i = 0; i < testExternalReadOverrideEnabled_.size(); ++i) {
