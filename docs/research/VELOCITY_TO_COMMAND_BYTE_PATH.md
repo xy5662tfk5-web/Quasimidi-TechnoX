@@ -106,3 +106,18 @@ Regression and Intel AU/VST3/Standalone validation passed in [CI #1910](https://
 ### Next exact-data task
 
 Sweep all eight documented Master Velocity Curve modes against a fixed set of MIDI velocity anchors and record the corresponding packet-4 bytes. Keep Part Velocity Curve constant during that sweep. Do not infer intermediate values from the curve names or fabricate exponential tables; derive the actual mapping from firmware observations.
+
+## Regression expansion — 30 November 2026
+
+The real-ROM regression now has two complementary collection sweeps. These are **test inputs and assertions**, not yet a published set of measured transfer-table values:
+
+- Master Velocity Curve: raw modes 1..6 are written and read back over SysEx; incoming MIDI velocity anchors 32 and 96 are captured for each mode. The already-pinned Lin and Fix endpoints retain the independent 100 and 50 differential. Every captured Note On is preceded by Note Off. A 544-packet stage is classified as suppressed only when the 0x1848 helper was not called; a 549-packet stage must have entered the note-specific path.
+- Part Velocity Curve: raw values 0, 7, and 14 are each tested at incoming velocities 32, 64, and 100. The test captures the 0x2027 accumulator and the first five command packets. It accepts the firmware's 544-packet no-note path only with zero 0x1848 calls; dispatched notes must contain the expected four-byte command framing. When all three anchors dispatch for a given Part curve, packets 1, 2, 3 and 5 are asserted invariant across velocity. The raw-zero/velocity-100 point is checked against the established baseline.
+- The Part Curve sweep still uses one fixed Part/program/pitch setup. It does not by itself prove the crossfade behavior between two simultaneously active Performance layers; that remains a separate multi-Part experiment.
+- The tests deliberately do not turn the packet's last two bytes into amplitude, envelope or sample parameters. The receiving device and its response protocol remain unresolved.
+
+The expanded Part Curve test was committed on branch research/original-technox-audio-engine as 36cc644afe78f866d16e8e670c4484cd5fc4ef7a; a follow-up correction to log line endings and remove an unverified direct XDATA read was committed as 08ceda6385a57c3c29fc61a59f519c9d7a3eecd6. CI status for these two commits has not yet been confirmed here. The earlier confirmed Intel CI results remain #1879 and #1910 as recorded above.
+
+### Next experiment: two active Performance layers
+
+Use a factory Performance with both relevant Parts active, hold both programs and pitch fixed, and vary only the selected Part's Velocity Curve plus MIDI velocity. Capture each Part's event-dispatch result and its own 0x8000..0x8003 packet window. This is the required control to distinguish per-Part layer crossfade from global Master Velocity transformation. Do not add a DSP-side velocity multiplier until this test identifies which stage owns the crossfade.
