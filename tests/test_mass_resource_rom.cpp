@@ -1249,6 +1249,27 @@ void testOriginalVoiceProgramRuntime(
         assert(runtime.commandCursor(4, false) == 0u);
         assert(runtime.nextCommand(4, false) == &normal->stream.commands[0]);
     }
+    // Preview/commit is a separate transaction boundary: asking the
+    // planner to inspect a command must not consume it until the caller has
+    // captured the required IC4 handler state and explicitly commits.
+    if (!normal->stream.commands.empty()) {
+        runtime.rewindCommandStream(4, false);
+        const auto* pending = runtime.peekNextCommand(4, false);
+        assert(pending == &normal->stream.commands[0]);
+        const auto preview = runtime.previewNextCommand(4, false, packetState);
+        (void) preview;
+        assert(runtime.commandCursor(4, false) == 0u);
+        assert(runtime.peekNextCommand(4, false) == pending);
+        assert(runtime.advanceCommand(4, false));
+        assert(runtime.commandCursor(4, false) == 1u);
+        assert(runtime.peekNextCommand(4, false) ==
+               (normal->stream.commands.size() > 1u
+                    ? &normal->stream.commands[1] : nullptr));
+        runtime.rewindCommandStream(4, false);
+    }
+    assert(runtime.peekNextCommand(-1, false) == nullptr);
+    assert(!runtime.advanceCommand(-1, false));
+
     // Exercise the live voice-bound stream -> packet-planner handoff on
     // actual factory IC51 data. Search the catalog for the first stream with
     // a packet branch already reconstructed from IC4; no DSP register meaning
