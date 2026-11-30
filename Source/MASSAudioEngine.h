@@ -420,6 +420,22 @@ struct MASSFirmwareHostBusContext {
     bool soundDeviceResetReleased = true;
 };
 
+// One contiguous IC4 write sequence to host offsets 0,1,2,3.
+// All fields remain transport observations; no DSP register meaning is implied.
+struct MASSFirmwareHostCommandPacket {
+    std::array<MASSFirmwareHostBusContext, 4> byteContext{};
+    std::array<std::uint8_t, 4> bytes{};
+    std::uint16_t instructionPC = 0;
+    std::uint16_t returnPC = 0;
+    std::uint64_t machineCycle = 0;
+    std::uint8_t deviceIndex = 0;
+    std::uint8_t port2 = 0xffu;
+    std::uint8_t port3 = 0xffu;
+    std::uint8_t soundBusMode = 0;
+    bool ic51Selected = false;
+    bool soundDeviceResetReleased = true;
+};
+
 // Backend contract only. A real implementation must be based on verified
 // TechnoX sample/algorithm evidence; the included null backend is intentionally silent.
 class IMASSVoiceBackend {
@@ -443,6 +459,11 @@ public:
     virtual void writeFirmwareHostRegister(
         const MASSFirmwareHostBusContext&, std::uint8_t,
         std::uint8_t) noexcept {}
+    // Called only after the machine observes a complete contiguous 0,1,2,3
+    // write. This preserves transaction boundaries for a future verified
+    // peripheral model; default behavior remains passive.
+    virtual void writeFirmwareHostCommandPacket(
+        const MASSFirmwareHostCommandPacket&) noexcept {}
     virtual bool tryReadFirmwareFF10DataPort(
         const MASSFirmwareHostBusContext&, std::uint8_t&) noexcept {
         return false;
