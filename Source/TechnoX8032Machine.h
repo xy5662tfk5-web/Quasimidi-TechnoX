@@ -40,6 +40,21 @@ public:
         bool ic51Selected = false;
         bool soundDeviceResetReleased = true;
     };
+    // Optional peripheral seam for the undocumented 0x8000-0x8003 host port.
+    // Implementations receive the exact IC4 bus context. No SAM9407-specific
+    // register semantics are assumed by this interface.
+    class ISoundHostPeripheral {
+    public:
+        virtual ~ISoundHostPeripheral() = default;
+        virtual std::uint8_t readRegister(
+            const SoundHostBusContext& context,
+            std::uint8_t registerIndex) noexcept = 0;
+        virtual void writeRegister(
+            const SoundHostBusContext& context,
+            std::uint8_t registerIndex,
+            std::uint8_t value) noexcept = 0;
+    };
+
     struct SoundCommandPacket {
         // Bus state sampled independently at each of the four writes.
         std::array<SoundHostBusContext, 4> byteContext{};
@@ -72,6 +87,7 @@ public:
         bool ic51Selected = false;
         bool soundDeviceResetReleased = true;
         bool responseInjectedForTesting = false;
+        bool responseFromPeripheral = false;
     };
     struct soundHostWriteEvent {
         std::uint8_t registerIndex = 0;
@@ -1195,6 +1211,17 @@ public:
         soundHostResponseInjectedForTesting_[index] = true;
     }
 
+    // Attach before the firmware is clocked. The caller retains ownership and
+    // must keep the peripheral alive until it is detached or the machine dies.
+    // This call performs no allocation and is intended for setup/control time.
+    void setSoundHostPeripheral(ISoundHostPeripheral* peripheral) noexcept {
+        soundHostPeripheral_ = peripheral;
+    }
+
+    ISoundHostPeripheral* soundHostPeripheral() const noexcept {
+        return soundHostPeripheral_;
+    }
+
     const std::array<std::uint8_t, 3>& soundHostPayloadForTesting(
         std::uint8_t index) const noexcept { return soundHostData_[index]; }
 
@@ -1473,24 +1500,41 @@ public:
             // reads response bytes from registers 1, 2 and 3 into R2, R3, R4.
             // Response is independent of the host's outgoing command payload.
             // No peripheral model is connected yet, so unconfigured bytes are 0xff.
-            const std::uint8_t value = index == 0
-                ? commandPort_[index]
-                : soundHostResponseData_[soundHostCommandLatch_][index - 1u];
+            SoundHostBusContext context{};
+            context.instructionPC =
+                static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+            context.machineCycle = elapsedMachineCycles_;
+            context.deviceIndex = soundHostCommandLatch_;
+            context.port2 = portPins_[2];
+            context.port3 = portPins_[3];
+            context.soundBusMode = internal_[0x8e];
+            context.ic51Selected = ic51Selected;
+            context.soundDeviceResetReleased = soundDeviceResetReleased_;
+
+            const bool responseFromPeripheral = soundHostPeripheral_ != nullptr;
+            const std::uint8_t value = responseFromPeripheral
+                ? soundHostPeripheral_->readRegister(
+                    context, static_cast<std::uint8_t>(index))
+                : (index == 0u
+                    ? commandPort_[index]
+                    : soundHostResponseData_[soundHostCommandLatch_][index - 1u]);
             auto& event = soundHostReadTrace_[
                 soundHostReadCount_ % soundHostReadTrace_.size()];
             event.registerIndex = static_cast<std::uint8_t>(index);
             event.value = value;
-            event.instructionPC = static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+            event.instructionPC = context.instructionPC;
             event.returnPC = currentStackReturnPC();
-            event.machineCycle = elapsedMachineCycles_;
-            event.deviceIndex = soundHostCommandLatch_;
-            event.port2 = portPins_[2];
-            event.port3 = portPins_[3];
-            event.soundBusMode = internal_[0x8e];
-            event.ic51Selected = ic51Selected;
-            event.soundDeviceResetReleased = soundDeviceResetReleased_;
-            event.responseInjectedForTesting = index != 0u &&
+            event.machineCycle = context.machineCycle;
+            event.deviceIndex = context.deviceIndex;
+            event.port2 = context.port2;
+            event.port3 = context.port3;
+            event.soundBusMode = context.soundBusMode;
+            event.ic51Selected = context.ic51Selected;
+            event.soundDeviceResetReleased = context.soundDeviceResetReleased;
+            event.responseInjectedForTesting = !responseFromPeripheral &&
+                index != 0u &&
                 soundHostResponseInjectedForTesting_[soundHostCommandLatch_];
+            event.responseFromPeripheral = responseFromPeripheral;
             event.eventSequence = ++traceEventSequence_;
             ++soundHostReadCount_;
             return value;
@@ -1857,6 +1901,10 @@ public:
             byteContext.soundBusMode = internal_[0x8e];
             byteContext.ic51Selected = isIC51Selected();
             byteContext.soundDeviceResetReleased = soundDeviceResetReleased_;
+
+            if (soundHostPeripheral_ != nullptr)
+                soundHostPeripheral_->writeRegister(
+                    byteContext, static_cast<std::uint8_t>(index), value);
 
             auto& hostWrite = soundHostWriteTrace_[
                 soundHostWriteCount_ % soundHostWriteTrace_.size()];
@@ -2622,6 +2670,7 @@ private:
     std::array<std::array<std::uint8_t, 3>, 256> soundHostData_{};
     std::array<std::array<std::uint8_t, 3>, 256> soundHostResponseData_{};
     std::array<bool, 256> soundHostResponseInjectedForTesting_{};
+    ISoundHostPeripheral* soundHostPeripheral_ = nullptr;
     std::array<SoundCommandPacket, 1024> soundCommandTrace_{};
     std::size_t soundCommandPacketCount_ = 0;
     std::array<soundHostReadEvent, 2048> soundHostReadTrace_{};
