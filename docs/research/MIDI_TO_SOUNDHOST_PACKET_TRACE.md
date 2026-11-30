@@ -311,3 +311,22 @@ Paired Note Off events produce no writes to `0x8000–0x8003` and no `0x0DB7` ca
 - The handshake/ready response used to unlock the Multi-mode note path is injected by the test harness. There is no real-hardware acknowledgement capture, fitted-chip confirmation, or audible reference comparison yet.
 
 Regression source: `tests/test_technox_8032_machine.cpp`, around the isolated `runRealMidiStage` calls and the subsequent synthetic-ready Part 1 Note On path. Latest source/test run: [CI #46026511320](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46026511320), commit `605246b7b14fa763e82786b86859fcfeb8b2802d`.
+
+
+## Atomic IC4 packet delivery into the M.A.S.S. backend — 30 November 2026
+
+The live host bridge now preserves each complete contiguous four-byte transaction as one MASSFirmwareHostCommandPacket, in addition to retaining the existing per-register write callbacks. The record contains the exact four bytes in offset order, the final writer/caller PC, machine cycle, device/P2/P3/mode/reset context, and a separate context snapshot for each of the four byte writes.
+
+The TechnoX8032Machine emits this callback only after it has observed the contiguous offset sequence 0, 1, 2, 3. A discontinuous write sequence does not become a command packet. MASSFirmwarePeripheralBridge translates the context without interpreting it, and SAM9407VoiceBackend stores bounded copies in a 2,048-packet diagnostic ring. It continues to decline unidentified reads; no SAM9407 register or status semantics have been assigned.
+
+The real-ROM warm Note On regression now attaches this production bridge before IC4 execution and compares the 549 packets from the second Note On against the backend's received packet journal. It checks the four bytes, return PC, final cycle, and each field of all four per-byte bus contexts. The 549 transactions comprise the five Note On event packets listed above plus the same 544-packet firmware-generated sweep. The expected five event packets are retained as opaque values:
+
+| IC4 writer caller | Packet bytes |
+|---|---|
+| 0x0A52 | 00 A9 E4 01 |
+| 0x0A52 | 02 01 00 00 |
+| 0x22FB | 05 FB D0 03 |
+| 0x2122 | 0A 00 78 00 |
+| 0x236E | 0F 00 00 00 |
+
+This closes the software transport handoff and its exact regression oracle. It does not decode the payload bytes, identify the physical receiver, replace synthetic ready conditions with real hardware responses, or render audio. The Intel CI result for this added live parity assertion is pending at the time of this note.
