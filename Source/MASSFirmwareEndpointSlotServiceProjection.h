@@ -449,8 +449,9 @@ private:
                      static_cast<std::uint8_t>(0xc0u + slotIndex), 0x00u);
         result.ram4B = static_cast<std::uint8_t>(input.ram4B - 1u);
 
-        // 0x040A..0x044A updates the linked-list cursor in page 0x29 E0..FF.
-        if (input.ram4C == slotIndex) {
+        // 0x040A..0x044A treats 0x07 as the linked-list terminator.
+        // First test RAM[0x4C] against that sentinel, not against slotIndex.
+        if (input.ram4C == 0x07u) {
             if (input.ram4D == 0x07u) {
                 result.ram4D = 0xffu;
                 result.ram4C = 0xffu;
@@ -461,13 +462,14 @@ private:
             return result;
         }
 
+        // Otherwise follow E0+RAM[4C] until the link byte itself is 0x07.
         auto linkIndex = input.ram4C;
         std::uint8_t linkValue = 0u;
         for (unsigned step = 0u; step < 256u; ++step) {
             linkValue = memory.read(
                 0x29u, static_cast<std::uint8_t>(0xe0u + linkIndex));
             ++result.helper03B1ListWalkIterations;
-            if (linkValue == slotIndex) {
+            if (linkValue == 0x07u) {
                 result.helper03B1ListWalkTerminated = true;
                 break;
             }
@@ -476,7 +478,7 @@ private:
         if (!result.helper03B1ListWalkTerminated)
             return result;
 
-        if (input.ram4D == slotIndex) {
+        if (input.ram4D == 0x07u) {
             result.ram4D = linkIndex;
         } else {
             const auto nextLink = memory.read(

@@ -1955,7 +1955,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
 
     // The 0x0B11 -> 0x0BD4 forced-entry path bypasses only the 0x09 gate.
     // With E7 clear and bit 0A set, it writes the marker, computes RAM[42],
-    // calls the still-opaque 0x03B1 helper, then emits the exact cleanup tuple.
+    // executes the 0x03B1 scan and updates the linked list at the 0x07 sentinel.
     memory.clear(0u);
     memory.write(0x29u, 0x90u, 0x00u);
     memory.write(0x29u, 0x91u, 0x40u);
@@ -1976,6 +1976,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     input.ram4C = 2u;
     input.ram4D = 7u;
     memory.write(0x29u, 0xd8u, 0x89u); // page tag 0x09 + category bit 0x80
+    memory.write(0x29u, 0xe2u, 0x07u); // link[2] terminates the list
     result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
     assert(result.usedExtendedSlotPath);
     assert(result.postServiceVisited && result.postServiceMarkerWritten);
@@ -1987,7 +1988,9 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(memory.read(0x09u, 0x45u) == 0x00u);
     assert(memory.read(0x09u, 0x72u) == 0x0fu);
     assert(memory.read(0x29u, 0xc2u) == 0x00u);
-    assert(result.ram4B == 4u && result.ram4C == 0xffu && result.ram4D == 0xffu);
+    assert(result.helper03B1ListWalkTerminated);
+    assert(result.helper03B1ListWalkIterations == 1u);
+    assert(result.ram4B == 4u && result.ram4C == 2u && result.ram4D == 2u);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceRelease);
     assert(memory.read(0x09u, 0x44u) == 0x0fu);
     assert(result.internalBit0C);
@@ -2004,6 +2007,50 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(memory.read(0x80u, 0x01u) == 0x00u);
     assert(memory.read(0x80u, 0x02u) == 0x00u);
     assert(memory.read(0x80u, 0x03u) == 0x80u);
+
+    // Empty-list sentinel path: RAM[4C]==7 and RAM[4D]==7 resets both
+    // cursors to 0xFF after the slot scan succeeds.
+    memory.clear(0u);
+    memory.write(0x29u, 0x90u, 0x00u);
+    memory.write(0x29u, 0x91u, 0x40u);
+    memory.write(0x29u, 0x92u, 0x40u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x35u, 0x20u);
+    memory.write(0x29u, 0x34u, 0x12u);
+    memory.write(0x29u, 0xfbu, 0x00u);
+    memory.write(0x29u, 0xd8u, 0x89u);
+    input.ram4C = 7u;
+    input.ram4D = 7u;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.helper03B1Found);
+    assert(result.ram4C == 0xffu && result.ram4D == 0xffu);
+    assert(result.helper03B1ListWalkIterations == 0u);
+
+    // Append/update path: walk 2 -> 3 -> sentinel 7, then splice the
+    // new slot's next link into the previous tail.
+    memory.clear(0u);
+    memory.write(0x29u, 0x90u, 0x00u);
+    memory.write(0x29u, 0x91u, 0x40u);
+    memory.write(0x29u, 0x92u, 0x40u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x35u, 0x20u);
+    memory.write(0x29u, 0x34u, 0x12u);
+    memory.write(0x29u, 0xfbu, 0x00u);
+    memory.write(0x29u, 0xd8u, 0xffu); // no match at scan index 0
+    memory.write(0x29u, 0xd9u, 0x89u); // match at index 1 -> slot index 5
+    memory.write(0x29u, 0xe2u, 0x03u);
+    memory.write(0x29u, 0xe3u, 0x07u);
+    memory.write(0x29u, 0xe5u, 0x09u);
+    input.ram4C = 2u;
+    input.ram4D = 4u;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.helper03B1Found && result.helper03B1ScanIndex == 1u);
+    assert(result.helper03B1ListWalkTerminated);
+    assert(result.helper03B1ListWalkIterations == 2u);
+    assert(memory.read(0x29u, 0xe3u) == 0x09u);
+    assert(result.ram4B == 4u && result.ram4C == 2u && result.ram4D == 4u);
 
     // When RAM[0x4A].7 is set, 0x0C11 tests bit 1 of P2:0x2E
     // and sets internal bit 07 without writing the 0x44 marker or release tuple.

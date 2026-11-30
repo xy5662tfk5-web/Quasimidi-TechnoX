@@ -2594,7 +2594,7 @@ The helper called from the 0x0BD1 release cleanup is now projected from its MCS-
 - RAM[0x42] selects a category mask: 0x20 for zero, 0x80 for value 2, otherwise 0x40.
 - RAM[0x46] is divided by 3 to obtain the scan count. The helper scans absolute XDATA from 0x29D8 for a byte whose category bit is set and whose low five bits equal RAM[0x2D].
 - On a match, the category bit is cleared in that table byte. The helper sets P2 from RAM[0x2D], clears a marker at SWAP/RR(RAM[0x42]) + 0x35, writes 0x0F at P2 offset 0x70 + RAM[0x42], and clears the selected slot byte at page 0x29 offset 0xC0 + (scanIndex*3 + RAM[0x42]).
-- RAM[0x4B] is decremented. The helper then updates RAM[0x4C]/RAM[0x4D] or the page-0x29 link bytes at offsets 0xE0..0xFF, depending on whether the computed slot index matches the current cursor and whether the final-list sentinel is active.
+- RAM[0x4B] is decremented. The helper compares RAM[0x4C] with sentinel 0x07. If both RAM[0x4C] and RAM[0x4D] are 0x07, both become 0xFF; if only RAM[0x4C] is 0x07, RAM[0x4C] becomes link[slotIndex]. Otherwise it walks link bytes from E0+RAM[0x4C] until a link value of 0x07 is found. When RAM[0x4D] is 0x07, RAM[0x4D] becomes the last link index; otherwise the tail link is replaced with link[slotIndex].
 
 The implementation exposes scan and list-walk counts and the updated RAM[0x4B..0x4D] values for regression tests. The linked-list walk is bounded to 256 entries in the host model to avoid an unbounded loop on corrupt XDATA; reaching that cap is reported as an unterminated walk. This is a firmware state/slot-allocation model, not evidence that the bytes are audio sample addresses.
 
