@@ -407,6 +407,19 @@ private:
     std::array<std::array<std::atomic<int>, 3>, kPartCount> rpnLsbValues_{};
 };
 
+// Firmware host-bus context copied from the live IC4 MOVX/SFR cycle.
+// This describes transport state only; it does not assign DSP register meanings.
+struct MASSFirmwareHostBusContext {
+    std::uint16_t instructionPC = 0;
+    std::uint64_t machineCycle = 0;
+    std::uint8_t deviceIndex = 0;
+    std::uint8_t port2 = 0xffu;
+    std::uint8_t port3 = 0xffu;
+    std::uint8_t soundBusMode = 0;
+    bool ic51Selected = false;
+    bool soundDeviceResetReleased = true;
+};
+
 // Backend contract only. A real implementation must be based on verified
 // TechnoX sample/algorithm evidence; the included null backend is intentionally silent.
 class IMASSVoiceBackend {
@@ -419,6 +432,32 @@ public:
     virtual void setExternalSoundMemoryImage(
         const MASSIC51ExternalSoundMemoryImage*) noexcept {}
     virtual void setWaveformMemoryView(const MASSWaveformMemoryView*) noexcept {}
+
+    // Optional raw transport hooks for a live IC4 host bridge. Returning false
+    // from reads preserves the 8032 machine's existing open-bus/XDATA behavior.
+    // Default implementations intentionally do not emulate an unidentified DSP.
+    virtual bool tryReadFirmwareHostRegister(
+        const MASSFirmwareHostBusContext&, std::uint8_t,
+        std::uint8_t&) noexcept { return false; }
+    virtual void writeFirmwareHostRegister(
+        const MASSFirmwareHostBusContext&, std::uint8_t,
+        std::uint8_t) noexcept {}
+    virtual bool tryReadFirmwareFF10DataPort(
+        const MASSFirmwareHostBusContext&, std::uint8_t&) noexcept {
+        return false;
+    }
+    virtual void writeFirmwareFF10DataPort(
+        const MASSFirmwareHostBusContext&, std::uint8_t) noexcept {}
+    virtual bool tryReadFirmwareExternalSoundMemory(
+        const MASSFirmwareHostBusContext&, std::uint16_t,
+        std::uint8_t&) noexcept { return false; }
+    virtual void writeFirmwareExternalSoundMemory(
+        const MASSFirmwareHostBusContext&, std::uint16_t,
+        std::uint8_t) noexcept {}
+    virtual void onFirmwareBusControlState(
+        const MASSFirmwareHostBusContext&, std::uint8_t,
+        std::uint8_t, std::uint8_t) noexcept {}
+
     virtual void setDrumSet(int /*partIndex*/, int /*drumSet*/) noexcept {}
     virtual void prepare(double sampleRate, int maximumBlockSize) = 0;
     virtual void noteOn(int voiceIndex, const VoiceSlot& voice) noexcept = 0;
