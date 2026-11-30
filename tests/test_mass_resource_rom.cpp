@@ -139,6 +139,43 @@ void testMASS1EDDRecordRouteDecoder() {
     assert(packet.setsInternalBit0C);
 }
 
+void testMASS0DF7ProbeProjection() {
+    const std::array<std::uint8_t, 3> readback0{{0x11u, 0x22u, 0x83u}};
+    auto result = MASS0DF7ProbeProjection::execute(
+        0x12u, false, false, 0x55u, readback0);
+    assert(result.r5 == 0x2fu);
+    assert(!result.exchange.controlWriteRequired);
+    assert(!result.exchange.prePacketReadRequired);
+    assert(result.exchange.operationCount == 4u);
+    assert(result.r2 == 0x11u && result.r3 == 0x62u && result.r4 == 0x03u);
+    assert((result.outputPacket.bytes ==
+            std::array<std::uint8_t, 4>{{0x2fu, 0x11u, 0x62u, 0x03u}}));
+    assert(!result.outputPacket.setsInternalBit0C);
+
+    const std::array<std::uint8_t, 3> readback1{{0x12u, 0x23u, 0x85u}};
+    result = MASS0DF7ProbeProjection::execute(
+        0x05u, false, true, 0x44u, readback1);
+    assert(result.r5 == 0x5fu);
+    assert(result.exchange.controlWriteRequired);
+    assert(result.exchange.controlByte == 0xc0u);
+    assert(result.exchange.prePacketReadRequired);
+    assert(result.exchange.prePacketReadValue == 0x44u);
+    assert(result.exchange.operationCount == 6u);
+    assert(result.r2 == 0x12u && result.r3 == 0x63u && result.r4 == 0x85u);
+    assert((result.outputPacket.bytes ==
+            std::array<std::uint8_t, 4>{{0x5fu, 0x12u, 0x63u, 0x85u}}));
+    assert(result.outputPacket.setsInternalBit0C);
+
+    // A requested phase of zero reverses the control strobe when the
+    // remembered software phase is one.
+    result = MASS0DF7ProbeProjection::execute(
+        0x00u, true, false, 0x99u, readback0);
+    assert(result.exchange.controlWriteRequired);
+    assert(result.exchange.controlByte == 0x40u);
+    assert(result.exchange.prePacketReadRequired);
+    assert(!result.outputPacket.setsInternalBit0C);
+}
+
 void testMASS0E21ControlIndexWriter() {
     auto result = MASS0E21ControlIndexWriter::build(false, 0x2au);
     assert(result.controlByte == 0x40u);
@@ -3228,6 +3265,7 @@ int main(int argc, char** argv) {
     testMASSPitchSlotGuardProjection();
     testMASS1EDDRecordRouteDecoder();
     testMASS0DCEExchangeDecoder();
+    testMASS0DF7ProbeProjection();
     testMASS0E21ControlIndexWriter();
     testMASS2301ExternalTransferProjection();
     testMASS0DB7PacketBuilder();

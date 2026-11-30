@@ -2622,3 +2622,17 @@ The helper at 0x0E21 is a fixed two-write sequence, separate from the phase-tran
 4. It returns.
 
 The helper does not read status, toggle the phase latch, or send the remaining two packet bytes. Callers select A0=0x80 before invoking it and are responsible for restoring their prior page. The model records exactly two writes and leaves the phase state unchanged. The call sites at 0x0E59 and 0x0E87 use it as a setup step before subsequent 0x0DB7 packet writes; their higher-level semantic meaning remains under investigation.
+
+
+## 35. Helper 0x0DF7: phase readback followed by a second packet
+
+The 0x0DF7 routine is called 32 times by 0x0E3A with R6 taking values 0x00 through 0x1F. For each call:
+
+1. Select P2=0x80.
+2. Build R5 = SWAP(R6) OR 0x0F.
+3. Set initial R4 to 0x80 when internal bit E4 is set, otherwise zero, then call 0x0DCE. That helper performs its phase-transition control write and conditional pre-read at offset 2, writes R5 at offset 0, and reads offsets 1, 2, and 3 into R2/R3/R4.
+4. Mask returned R4 to its low three bits; set bit 6 in R3.
+5. If E4 is set, add 0x80 to R4.
+6. Call 0x0DB7 with the resulting R5/R2/R3/R4 bytes, then restore P2 from RAM[0x2D].
+
+The model composes the previously separated 0x0DCE and 0x0DB7 helpers and requires the caller to provide actual external readback bytes. It does not simulate or assume the receiving device's response.

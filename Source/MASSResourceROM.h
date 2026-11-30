@@ -1385,6 +1385,49 @@ public:
     }
 };
 
+struct MASS0DF7ProbeResult {
+    std::uint8_t r5 = 0;
+    std::uint8_t r2 = 0;
+    std::uint8_t r3 = 0;
+    std::uint8_t r4 = 0;
+    MASS0DCEExchangeResult exchange{};
+    MASS0DB7PacketResult outputPacket{};
+};
+
+// Instruction-level projection of 0x0DF7. It consumes the three bytes
+// returned by the external read path instead of inventing a receiver response.
+// The helper phases a readback through 0x0DCE, then emits a modified packet
+// through 0x0DB7. P2 selection/restoration remains the caller's responsibility.
+class MASS0DF7ProbeProjection {
+public:
+    static MASS0DF7ProbeResult execute(
+        std::uint8_t r6,
+        bool currentInternalBit0C,
+        bool internalBitE4,
+        std::uint8_t prePacketOffset2Value,
+        const std::array<std::uint8_t, 3>& packetReadback) noexcept {
+        MASS0DF7ProbeResult result{};
+        const auto swapped = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(r6) << 4u) | (r6 >> 4u));
+        result.r5 = static_cast<std::uint8_t>(swapped | 0x0fu);
+        const auto requestedR4 = static_cast<std::uint8_t>(
+            internalBitE4 ? 0x80u : 0x00u);
+
+        result.exchange = MASS0DCEExchangeDecoder::decode(
+            currentInternalBit0C, requestedR4, result.r5,
+            prePacketOffset2Value, packetReadback);
+        result.r2 = result.exchange.r2;
+        result.r3 = static_cast<std::uint8_t>(result.exchange.r3 | 0x40u);
+        result.r4 = static_cast<std::uint8_t>(result.exchange.r4 & 0x07u);
+        if (internalBitE4)
+            result.r4 = static_cast<std::uint8_t>(result.r4 + 0x80u);
+
+        result.outputPacket = MASS0DB7PacketBuilder::build(
+            result.r5, result.r2, result.r3, result.r4);
+        return result;
+    }
+};
+
 struct MASS1EDDCommandPacket {
     std::array<std::uint8_t, 4> bytes{};
 };

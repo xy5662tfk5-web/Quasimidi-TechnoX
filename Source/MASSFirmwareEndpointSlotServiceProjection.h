@@ -522,8 +522,7 @@ private:
         }
 
         // 0x0BE2..0x0BEC computes RAM[0x42] = (RAM[0x2B] & 0x0F) / 5,
-        // then calls 0x03B1. We preserve the call boundary but do not pretend
-        // its page-0x29D8 scan/update side effects are decoded yet.
+        // then executes the bounded 0x03B1 slot-table/free-list projection.
         result.ram42Quotient = static_cast<std::uint8_t>(
             (input.ram2B & 0x0fu) / 5u);
         result.helper03B1Called = true;
