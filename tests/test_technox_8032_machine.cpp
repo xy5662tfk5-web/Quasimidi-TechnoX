@@ -4289,78 +4289,127 @@ int main(int argc, char** argv) {
             assert(secondNoteBulkReturnPCs[i] == lowPacket.returnPC);
         }
 
-        // Empirically sweep the documented per-Part Velocity Curve field.
-        // Keep MIDI pitch and velocity fixed; only Part raw parameter 0x11
-        // changes. The external command bytes remain semantically unnamed.
+        // Sweep the documented per-Part Velocity Curve field at multiple
+        // incoming velocities. This distinguishes a curve-dependent layer
+        // selection/suppression from the Master Velocity transform at 0x2027.
+        // Packet fields remain semantically unnamed until the receiver is decoded.
         struct PartVelocityCurveProbe {
             std::uint8_t rawCurve = 0;
+            std::uint8_t inputVelocity = 0;
             std::uint8_t helperOutput = 0;
+            std::size_t packetCount = 0;
+            bool noteDispatched = false;
             std::array<std::array<std::uint8_t, 4>, 5> packets{};
         };
         constexpr std::array<std::uint8_t, 3> partVelocityCurves{{0u, 7u, 14u}};
+        constexpr std::array<std::uint8_t, 3> partVelocityAnchors{{32u, 64u, 100u}};
         const std::array<std::uint8_t, 3> curveProbeNoteOff{{0x80u, 0x40u, 0x40u}};
-        std::array<PartVelocityCurveProbe, partVelocityCurves.size()>
-            partVelocityCurveResults{};
+        std::array<std::array<PartVelocityCurveProbe, partVelocityAnchors.size()>,
+                   partVelocityCurves.size()> partVelocityCurveResults{};
+
         for (std::size_t curveIndex = 0;
              curveIndex < partVelocityCurves.size(); ++curveIndex) {
-            // Release all currently-held copies of this key before each probe.
-            // The firmware suppresses a duplicate Note On while the same key
-            // remains active, so a no-packet result is not a curve response.
-            runRealMidiStage("Release Note 64 before Part velocity curve probe",
-                             curveProbeNoteOff.data(), curveProbeNoteOff.size());
+            // Change only the Part Curve SysEx byte; verify the firmware's
+            // parameter window before issuing any note for this setting.
             auto curvePartMessage = temporaryPart1;
             curvePartMessage[8u +
                 static_cast<std::size_t>(technox::PartParameter::velocityCurve)] =
                     partVelocityCurves[curveIndex];
             runRealMidiStage("Set Part velocity curve raw value",
                              curvePartMessage.data(), curvePartMessage.size());
+            assert(firmwareMachine.readExternal(0x7c25u) ==
+                   partVelocityCurves[curveIndex]);
 
-            firmwareMachine.clearInstructionWatchForTesting();
-            const auto curveNotePacketStart =
-                firmwareMachine.soundCommandPacketCount();
-            runRealMidiStage("Note 64 velocity 100 / Part velocity curve sweep",
-                             secondNoteOn.data(), secondNoteOn.size());
-            const auto curveNotePacketCount =
-                firmwareMachine.soundCommandPacketCount() - curveNotePacketStart;
-            assert(curveNotePacketCount == 549u);
+            for (std::size_t velocityIndex = 0;
+                 velocityIndex < partVelocityAnchors.size(); ++velocityIndex) {
+                // The firmware suppresses a duplicate Note On while the same
+                // key remains active. Release it before every independent probe.
+                runRealMidiStage("Release Note 64 before Part velocity probe",
+                                 curveProbeNoteOff.data(), curveProbeNoteOff.size());
+                const std::array<std::uint8_t, 3> curveNoteOn{{
+                    0x90u, 0x40u, partVelocityAnchors[velocityIndex]
+                }};
 
-            auto& result = partVelocityCurveResults[curveIndex];
-            result.rawCurve = partVelocityCurves[curveIndex];
-            for (std::size_t packetIndex = 0;
-                 packetIndex < result.packets.size(); ++packetIndex) {
-                result.packets[packetIndex] = firmwareMachine.soundCommandPacketAt(
-                    curveNotePacketStart + packetIndex).bytes;
-            }
+                firmwareMachine.clearInstructionWatchForTesting();
+                const auto packetStart = firmwareMachine.soundCommandPacketCount();
+                const auto helperCallsBefore = firmwareMachine.watchedCallCount(0x1848u);
+                runRealMidiStage("Part velocity curve / Note 64 anchor",
+                                 curveNoteOn.data(), curveNoteOn.size());
+                const auto packetCount =
+                    firmwareMachine.soundCommandPacketCount() - packetStart;
+                const auto helperCalls =
+                    firmwareMachine.watchedCallCount(0x1848u) - helperCallsBefore;
 
-            bool foundVelocityHelper = false;
-            for (std::size_t watchIndex = 0;
-                 watchIndex < firmwareMachine.instructionWatchCountForTesting();
-                 ++watchIndex) {
-                const auto& event =
-                    firmwareMachine.instructionWatchAtForTesting(watchIndex);
-                if (event.instructionPC == 0x2027u) {
-                    result.helperOutput = event.accumulator;
-                    foundVelocityHelper = true;
+                auto& result = partVelocityCurveResults[curveIndex][velocityIndex];
+                result.rawCurve = partVelocityCurves[curveIndex];
+                result.inputVelocity = partVelocityAnchors[velocityIndex];
+                result.packetCount = packetCount;
+
+                if (packetCount == 549u) {
+                    result.noteDispatched = true;
+                    assert(helperCalls > 0u);
+                    for (std::size_t packetIndex = 0;
+                         packetIndex < result.packets.size(); ++packetIndex) {
+                        result.packets[packetIndex] =
+                            firmwareMachine.soundCommandPacketAt(packetStart + packetIndex).bytes;
+                    }
+
+                    bool foundVelocityHelper = false;
+                    for (std::size_t watchIndex = 0;
+                         watchIndex < firmwareMachine.instructionWatchCountForTesting();
+                         ++watchIndex) {
+                        const auto& event =
+                            firmwareMachine.instructionWatchAtForTesting(watchIndex);
+                        if (event.instructionPC == 0x2027u) {
+                            result.helperOutput = event.accumulator;
+                            foundVelocityHelper = true;
+                        }
+                    }
+                    assert(foundVelocityHelper);
+                    assert(result.packets[3][0] == 0x0au);
+                    assert(result.packets[3][1] == 0x00u);
+                    assert(result.packets[3][3] <= 0x07u);
+                    std::printf(
+                        "PART-VELOCITY-CURVE raw=%02X input=%02X helper2027=%02X packet4=%02X %02X %02X %02X\\n",
+                        static_cast<unsigned>(result.rawCurve),
+                        static_cast<unsigned>(result.inputVelocity),
+                        static_cast<unsigned>(result.helperOutput),
+                        static_cast<unsigned>(result.packets[3][0]),
+                        static_cast<unsigned>(result.packets[3][1]),
+                        static_cast<unsigned>(result.packets[3][2]),
+                        static_cast<unsigned>(result.packets[3][3]));
+                } else {
+                    // 544 is the firmware's configuration sweep without the
+                    // five note-specific packets. It is a real suppression
+                    // observation only when the velocity helper was not called.
+                    assert(packetCount == 544u);
+                    assert(helperCalls == 0u);
+                    std::printf(
+                        "PART-VELOCITY-CURVE-SUPPRESSED raw=%02X input=%02X packets=%zu\\n",
+                        static_cast<unsigned>(result.rawCurve),
+                        static_cast<unsigned>(result.inputVelocity), packetCount);
                 }
             }
-            assert(foundVelocityHelper);
-            assert(result.packets[3][0] == 0x0au);
-            assert(result.packets[3][1] == 0x00u);
-            assert(result.packets[3][3] <= 0x07u);
-            std::printf(
-                "PART-VELOCITY-CURVE raw=%02X helper2027=%02X packet4=%02X %02X %02X %02X\n",
-                static_cast<unsigned>(result.rawCurve),
-                static_cast<unsigned>(result.helperOutput),
-                static_cast<unsigned>(result.packets[3][0]),
-                static_cast<unsigned>(result.packets[3][1]),
-                static_cast<unsigned>(result.packets[3][2]),
-                static_cast<unsigned>(result.packets[3][3]));
+
+            // If all three anchors dispatched, changing input velocity may
+            // affect the velocity-dependent command, not pitch/program setup.
+            const auto& low = partVelocityCurveResults[curveIndex][0];
+            const auto& middle = partVelocityCurveResults[curveIndex][1];
+            const auto& high = partVelocityCurveResults[curveIndex][2];
+            if (low.noteDispatched && middle.noteDispatched && high.noteDispatched) {
+                for (std::size_t packetIndex = 0; packetIndex < low.packets.size(); ++packetIndex) {
+                    if (packetIndex != 3u) {
+                        assert(low.packets[packetIndex] == middle.packets[packetIndex]);
+                        assert(low.packets[packetIndex] == high.packets[packetIndex]);
+                    }
+                }
+            }
         }
 
-        // Raw zero reproduces the baseline curve setting used for the earlier
-        // velocity 100/50 differential. Do not infer a formula from only the
-        // three anchor points; the other raw values still require a full sweep.
-        assert(partVelocityCurveResults[0].packets[3] == referenceVelocityPackets[3]);
+        // Raw zero at velocity 100 reproduces the already measured baseline.
+        const auto& partCurveDefaultHigh = partVelocityCurveResults[0][2];
+        assert(partCurveDefaultHigh.noteDispatched);
+        assert(partCurveDefaultHigh.packets[3] == referenceVelocityPackets[3]);
         runRealMidiStage("Release final Note 64 after Part velocity curve sweep",
                          curveProbeNoteOff.data(), curveProbeNoteOff.size());
         auto restoreDefaultCurveMessage = temporaryPart1;
