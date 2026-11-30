@@ -2466,7 +2466,8 @@ void testActualIC51(const char* path) {
 
 void testMASS2301ExternalTransferProjection() {
     const std::array<std::uint8_t, 3> payload{{0xa5u, 0x5au, 0xfdu}};
-    const auto allFlags = MASS2301ExternalTransferProjection::build(payload, 0x07u);
+    const auto allFlags = MASS2301ExternalTransferProjection::build(
+        payload, 0x07u, 0x20u, false);
     assert(allFlags.preTransferClearMask == 0u);
     assert(allFlags.postTransferSetMask == 0x32u);
     assert(allFlags.writes[0].address == 0xf9u);
@@ -2475,17 +2476,44 @@ void testMASS2301ExternalTransferProjection() {
     assert(allFlags.writes[1].value == 0x5au);
     assert(allFlags.writes[2].address == 0xfbu);
     assert(allFlags.writes[2].value == 0x05u);
+    assert((allFlags.finalPacket ==
+            std::array<std::uint8_t, 4>{{0x2fu, 0x07u, 0x02u, 0x05u}}));
+    assert(!allFlags.setsInternalBit0C);
 
-    const auto noFlags = MASS2301ExternalTransferProjection::build(payload, 0x00u);
+    const auto noFlags = MASS2301ExternalTransferProjection::build(
+        payload, 0x00u, 0x20u, true);
     assert(noFlags.preTransferClearMask == 0x32u);
     assert(noFlags.postTransferSetMask ==
            MASS2301ExternalTransferProjection::kPostTransferSetMask);
+    assert(noFlags.setsInternalBit0C);
 
-    const auto mixedFlags = MASS2301ExternalTransferProjection::build(payload, 0x05u);
+    const auto mixedFlags = MASS2301ExternalTransferProjection::build(
+        payload, 0x05u, 0x31u, false);
     assert(mixedFlags.preTransferClearMask == 0x10u);
     assert(mixedFlags.writes[0].value == payload[0]);
     assert(mixedFlags.writes[1].value == payload[1]);
     assert(mixedFlags.writes[2].value == 0x05u);
+    assert(mixedFlags.finalPacket[0] == 0x3fu);
+
+    // The firmware fill starts at RAM[2E], writes 0x38 every eight bytes,
+    // and stops exactly at F8. Starting at F8 performs no writes.
+    auto padding = MASS2301ExternalTransferProjection::buildPaddingPlan(0x00u, false);
+    assert(padding.valid && padding.count == 31u);
+    assert(padding.writes[0].address == 0x00u);
+    assert(padding.writes[0].value == 0x38u);
+    assert(padding.writes[30].address == 0xf0u);
+    assert(padding.resultingCursor == 0xf8u);
+
+    padding = MASS2301ExternalTransferProjection::buildPaddingPlan(0xf8u, false);
+    assert(padding.valid && padding.count == 0u);
+    assert(padding.resultingCursor == 0xf8u);
+
+    padding = MASS2301ExternalTransferProjection::buildPaddingPlan(0x18u, true);
+    assert(padding.valid && padding.count == 0u);
+    assert(padding.resultingCursor == 0x18u);
+
+    padding = MASS2301ExternalTransferProjection::buildPaddingPlan(0x19u, false);
+    assert(!padding.valid);
 }
 
 int main(int argc, char** argv) {
