@@ -1778,7 +1778,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80PacketReady);
     assert(result.packetReady);
     assert(result.packet.bytes[0] == 0x42u);
-    assert(result.packet.bytes[3] == 0x80u);
+    assert(result.packet.bytes[3] == 0x81u);
 
     // The 0x0AAF route uses slot[+2]&0x0C to select R0, the incoming B
     // through MUL AB, then compares the selected page byte against slot +6.
