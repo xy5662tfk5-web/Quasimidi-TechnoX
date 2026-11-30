@@ -42,6 +42,27 @@ public:
                 translate(context), registerIndex, value);
     }
 
+    void writeCommandPacket(
+        const TechnoX8032Machine::SoundCommandPacket& source) noexcept override {
+        auto* backend = engine_.backend();
+        if (backend == nullptr)
+            return;
+        MASSFirmwareHostCommandPacket packet{};
+        for (std::size_t i = 0; i < packet.byteContext.size(); ++i)
+            packet.byteContext[i] = translate(source.byteContext[i]);
+        packet.bytes = source.bytes;
+        packet.instructionPC = source.instructionPC;
+        packet.returnPC = source.returnPC;
+        packet.machineCycle = source.machineCycle;
+        packet.deviceIndex = source.deviceIndex;
+        packet.port2 = source.port2;
+        packet.port3 = source.port3;
+        packet.soundBusMode = source.soundBusMode;
+        packet.ic51Selected = source.ic51Selected;
+        packet.soundDeviceResetReleased = source.soundDeviceResetReleased;
+        backend->writeFirmwareHostCommandPacket(packet);
+    }
+
     std::uint8_t readFF10DataPort(
         const TechnoX8032Machine::SoundHostBusContext&) noexcept override {
         return 0xffu;
