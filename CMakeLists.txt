@@ -371,3 +371,34 @@ if (BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_technox_performance_ic51_crossref.py"
     )
 endif()
+
+# End-to-end renderer regression for the 76 synthetic factory-used sample mappings.
+# The generator remains explicitly placeholder PCM; this checks real backend resolution.
+if (BUILD_TESTING)
+    set(TECHNOX_SYNTHETIC_RUNTIME_BANK_DIR "${CMAKE_CURRENT_BINARY_DIR}/synthetic_sam9407_runtime_bank")
+
+    add_test(NAME technox_synthetic_bank_runtime_fixture
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_synthetic_technox_bank.py"
+            --sample-rate 8000
+            --sustain-cycles 12
+            --output-dir "${TECHNOX_SYNTHETIC_RUNTIME_BANK_DIR}"
+    )
+    set_tests_properties(technox_synthetic_bank_runtime_fixture PROPERTIES
+        FIXTURES_SETUP technox_synthetic_bank_runtime
+    )
+
+    add_executable(technox_sam9407_synthetic_bank_runtime_tests
+        tests/test_sam9407_synthetic_bank_runtime.cpp
+    )
+    target_compile_features(technox_sam9407_synthetic_bank_runtime_tests PRIVATE cxx_std_17)
+    target_compile_options(technox_sam9407_synthetic_bank_runtime_tests PRIVATE -UNDEBUG)
+    add_test(NAME technox_sam9407_synthetic_bank_runtime_tests
+        COMMAND technox_sam9407_synthetic_bank_runtime_tests
+            "${TECHNOX_SYNTHETIC_RUNTIME_BANK_DIR}/waveforms.raw"
+            "${TECHNOX_SYNTHETIC_RUNTIME_BANK_DIR}/sample_map.json"
+    )
+    set_tests_properties(technox_sam9407_synthetic_bank_runtime_tests PROPERTIES
+        FIXTURES_REQUIRED technox_synthetic_bank_runtime
+    )
+endif()
