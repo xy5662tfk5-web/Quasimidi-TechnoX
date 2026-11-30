@@ -534,12 +534,17 @@ int main(int argc, char** argv) {
     // The C000-FFFF resource window is still mirrored into local XDATA, while
     // a connected peripheral can observe writes and optionally supply reads.
     peripheralMachine->writeExternal(0xc123u, 0x76u);
-    assert(peripheral.externalMemoryWriteCount == 1u);
+    // The earlier FF10 write in mode 2 also traverses the C000-FFFF memory
+    // aperture, so the memory callback has observed FF10 and then C123.
+    assert(peripheral.externalMemoryWriteCount == 2u);
     assert(peripheral.externalMemoryWriteAddress == 0xc123u);
     assert(peripheral.externalMemoryWriteValue == 0x76u);
     assert(peripheral.externalMemoryWriteContext.soundBusMode == 0x02u);
     assert(peripheralMachine->xdataByteForTesting(0xc123u) == 0x76u);
+    assert(peripheralMachine->soundMemoryWriteTraceAt(0).address == 0xff10u);
     assert(peripheralMachine->soundMemoryWriteTraceAt(0).deliveredToPeripheral);
+    assert(peripheralMachine->soundMemoryWriteTraceAt(1).address == 0xc123u);
+    assert(peripheralMachine->soundMemoryWriteTraceAt(1).deliveredToPeripheral);
     const auto resourceByte = peripheralMachine->readExternal(0xc123u);
     assert(resourceByte == 0xa5u);
     assert(peripheral.externalMemoryReadCount == 1u);
