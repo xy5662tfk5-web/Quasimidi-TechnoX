@@ -58,6 +58,8 @@ public:
         std::uint8_t value) noexcept override {
         ff10WriteContext = context;
         ff10WriteValue = value;
+        if (ff10WriteCount < ff10WriteBytes.size())
+            ff10WriteBytes[ff10WriteCount] = value;
         ++ff10WriteCount;
     }
 
@@ -112,6 +114,7 @@ public:
     std::size_t ff10ReadCount = 0;
     std::size_t ff10WriteCount = 0;
     std::uint8_t ff10WriteValue = 0;
+    std::array<std::uint8_t, 1024> ff10WriteBytes{};
     technox::TechnoX8032Machine::SoundHostBusContext ff10ReadContext{};
     technox::TechnoX8032Machine::SoundHostBusContext ff10WriteContext{};
     std::uint16_t externalMemoryOverrideAddress = 0xc123u;
@@ -769,6 +772,9 @@ int main(int argc, char** argv) {
             fx1Deferred.writeExternal(0x308bu, 0x01u); // FX1 pending
             fx1Deferred.writeExternal(0x3097u, 0x35u); // staging parameter, not FX index
             fx1Deferred.writeInternal(0x23u, 0x08u); // mode-2 FF10 upload enabled
+            SoundHostPeripheralProbe fx1Peripheral;
+            fx1Peripheral.ff10ReadValue = 0xffu; // keep original open-bus polling
+            fx1Deferred.setSoundHostPeripheral(&fx1Peripheral);
             fx1Deferred.cpuForTesting().registersForTesting().pc = 0x7d67u;
             const auto executed =
                 fx1Deferred.runUntilProgramCounter(0x7d7au, 100000u);
@@ -788,6 +794,15 @@ int main(int argc, char** argv) {
             constexpr std::size_t roomIC51UploadBytes = 325u;
             assert(fx1Deferred.ff10WriteCount() ==
                    roomIC51UploadBytes + roomPostLoadService.size());
+            assert(fx1Peripheral.ff10WriteCount ==
+                   fx1Deferred.ff10WriteCount());
+            // Assert that bytes emitted by the real IC4 firmware crossed the
+            // live peripheral callback in exactly the same order as the CPU
+            // MOVX trace; this validates transport handoff, not DSP meaning.
+            for (std::size_t i = 0; i < fx1Deferred.ff10WriteCount(); ++i) {
+                assert(fx1Peripheral.ff10WriteBytes[i] ==
+                       fx1Deferred.ff10WriteAt(i).value);
+            }
             // The first 325 writes are the byte-exact IC51 Room upload
             // already verified by the dedicated 0x8004 loader test above.
             // The deferred path adds a distinct 48-byte service sequence.
@@ -844,6 +859,9 @@ int main(int argc, char** argv) {
             fx2Deferred.writeExternal(0x308du, 0x01u); // FX2 pending
             fx2Deferred.writeExternal(0x3097u, 0x51u);
             fx2Deferred.writeInternal(0x23u, 0x08u);
+            SoundHostPeripheralProbe fx2Peripheral;
+            fx2Peripheral.ff10ReadValue = 0xffu;
+            fx2Deferred.setSoundHostPeripheral(&fx2Peripheral);
             fx2Deferred.cpuForTesting().registersForTesting().pc = 0x7d34u;
             const auto executed =
                 fx2Deferred.runUntilProgramCounter(0x7d42u, 100000u);
@@ -857,6 +875,12 @@ int main(int argc, char** argv) {
             }};
             assert(fx2Deferred.ff10WriteCount() ==
                    177u + equalizr1PostLoadService.size());
+            assert(fx2Peripheral.ff10WriteCount ==
+                   fx2Deferred.ff10WriteCount());
+            for (std::size_t i = 0; i < fx2Deferred.ff10WriteCount(); ++i) {
+                assert(fx2Peripheral.ff10WriteBytes[i] ==
+                       fx2Deferred.ff10WriteAt(i).value);
+            }
             assert(fx2Deferred.ff10WriteAt(0).value == 0x3au);
             assert(fx2Deferred.ff10WriteAt(1).value == 0x15u);
             assert(fx2Deferred.ff10WriteAt(176).address == 0xff10u);
