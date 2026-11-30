@@ -8,6 +8,7 @@
 #include "../Source/MASSFirmwareResourceCommandPlanner.h"
 #include "../Source/MASSFirmwareEndpointSlotProjection.h"
 #include "../Source/MASSFirmwareEndpointSlotServiceProjection.h"
+#include "../Source/MASS1EDDDescriptorOutputProjection.h"
 #include "../Source/BasicMASSVoiceBackend.h"
 
 #include <algorithm>
@@ -3057,6 +3058,74 @@ void testActualIC51(const char* path) {
 }
 
 
+void testMASS1EDDDescriptorOutputProjection() {
+    MASSFirmwareXDataPageMemory memory;
+    MASS1EDDDescriptorOutputInput input{};
+    input.p2Page = 0x29u;
+    input.recordOffset = 0x20u;
+    input.ram2B = 0x42u;
+    input.f0 = 0xa6u;
+    input.internalBit0D = true;
+    input.internalBit0A = false;
+    memory.write(input.p2Page, input.recordOffset, 0x00u);
+
+    // ACC.2 clear: the 0x210F arm calls 0x0DB7 with R2=0 and
+    // R5=RAM[0x2B], then restores P2 from RAM[0x2D].
+    auto result = MASS1EDDDescriptorOutputProjection::execute(memory, input);
+    assert(result.route == MASS1EDDDescriptorOutputRoute::helper0DB7);
+    assert(result.used0DB7 && result.p2RestoredToRAM2D);
+    assert(!result.usedDirectPortWrites);
+    assert(result.transactions.count == 1u);
+    assert(result.r2 == 0x00u && result.r3 == 0x30u);
+    assert(result.r4 == 0x85u && result.r5 == 0x42u);
+    assert(result.helperPacket.bytes ==
+           (std::array<std::uint8_t, 4>{{0x42u, 0x00u, 0x30u, 0x85u}}));
+    assert(result.finalInternalBit0C);
+
+    // ACC.2 set: the 0x20CC..0x210B arm emits three direct transactions.
+    memory.clear(0u);
+    input.p2Page = 0x09u;
+    input.recordOffset = 0x05u; // RAM[2E]-0x0F wraps to 0xF6
+    input.ram2B = 0x42u;
+    input.ram3E = 0x12u;
+    input.direct04 = 0x34u;
+    input.f0 = 0xa6u;
+    input.internalBit0A = true;
+    input.internalBit0D = true;
+    memory.write(input.p2Page, input.recordOffset, 0x04u);
+    memory.write(input.p2Page, 0xf6u, 0xa1u);
+    memory.write(input.p2Page, 0xf7u, 0xb2u);
+    memory.write(input.p2Page, 0xf8u, 0x3fu);
+
+    result = MASS1EDDDescriptorOutputProjection::execute(memory, input);
+    assert(result.route == MASS1EDDDescriptorOutputRoute::directThreePacketPath);
+    assert(!result.used0DB7 && result.usedDirectPortWrites);
+    assert(result.transactions.count == 3u);
+    assert(result.r2 == 0x06u && result.r3 == 0x00u && result.r4 == 0x80u);
+    assert(result.r5 == 0x12u && result.r6 == 0x60u && result.r7 == 0x8au);
+    assert(result.readOptionalRecordTail && result.finalInternalBit0C);
+    assert(result.recordTailOffsets ==
+           (std::array<std::uint8_t, 3>{{0xf6u, 0xf7u, 0xf8u}}));
+    assert(result.recordTailBytes ==
+           (std::array<std::uint8_t, 3>{{0xa1u, 0xb2u, 0x3fu}}));
+    assert(result.transactions.packets[0].bytes ==
+           (std::array<std::uint8_t, 4>{{0x40u, 0xa1u, 0xb2u, 0x87u}}));
+    assert(result.transactions.packets[1].bytes ==
+           (std::array<std::uint8_t, 4>{{0x42u, 0x12u, 0x60u, 0x8au}}));
+    assert(result.transactions.packets[2].bytes ==
+           (std::array<std::uint8_t, 4>{{0x41u, 0x06u, 0x00u, 0x80u}}));
+
+    // The same E2 arm without bit 0A emits only the second and third blocks.
+    input.internalBit0A = false;
+    result = MASS1EDDDescriptorOutputProjection::execute(memory, input);
+    assert(result.transactions.count == 2u);
+    assert(!result.readOptionalRecordTail);
+    assert(result.transactions.packets[0].bytes ==
+           (std::array<std::uint8_t, 4>{{0x42u, 0x12u, 0x60u, 0x8au}}));
+    assert(result.transactions.packets[1].bytes ==
+           (std::array<std::uint8_t, 4>{{0x41u, 0x06u, 0x00u, 0x80u}}));
+}
+
 void testMASS2301ExternalTransferProjection() {
     const std::array<std::uint8_t, 3> payload{{0xa5u, 0x5au, 0xfdu}};
     const auto allFlags = MASS2301ExternalTransferProjection::build(
@@ -3142,6 +3211,7 @@ int main(int argc, char** argv) {
     testFirmwareXDataPageMemory();
     testMASSFirmwareEndpointSlotProjection();
     testMASSFirmwareEndpointSlotServiceProjection();
+    testMASS1EDDDescriptorOutputProjection();
     testFirmwareResourceCommandPlanner();
     testCommandRegisterFieldDecoders();
     testMultiParameterPacketSequenceBuilder();

@@ -2584,7 +2584,7 @@ The latest instruction trace closes the continuation that follows the 0x0B3F pac
 
 There is a second entry: 0x0B11 jumps directly to 0x0BD4 when the extended-slot path has not set internal bit 0x09. The projection now preserves this forced entry rather than incorrectly treating it as an ordinary 0x0BD1 return.
 
-Implementation note: `MASSFirmwareEndpointSlotServiceProjection::executePostService()` models the observed marker, bit-07 test, quotient, call boundary and page-0x80 cleanup writes. The body of helper 0x03B1 still has its own stateful scan/update behavior and is explicitly not claimed as implemented by this projection. The fields remain neutral firmware state; no voice-envelope or audio-chip meaning is inferred from the bit names.
+Implementation note: `MASSFirmwareEndpointSlotServiceProjection::executePostService()` models the marker, bit-07 test, quotient, and page-0x80 cleanup writes. The call to helper 0x03B1 is connected to a bounded projection of its table scan, selected-slot clear and linked-list updates (Section 32). These are firmware slot-state operations; no voice-envelope or audio-chip meaning is inferred from the bit names.
 
 
 ## 32. Helper 0x03B1: allocation-table scan and list maintenance
@@ -2597,3 +2597,16 @@ The helper called from the 0x0BD1 release cleanup is now projected from its MCS-
 - RAM[0x4B] is decremented. The helper then updates RAM[0x4C]/RAM[0x4D] or the page-0x29 link bytes at offsets 0xE0..0xFF, depending on whether the computed slot index matches the current cursor and whether the final-list sentinel is active.
 
 The implementation exposes scan and list-walk counts and the updated RAM[0x4B..0x4D] values for regression tests. The linked-list walk is bounded to 256 entries in the host model to avoid an unbounded loop on corrupt XDATA; reaching that cap is reported as an unterminated walk. This is a firmware state/slot-allocation model, not evidence that the bytes are audio sample addresses.
+
+
+## 33. Executable 0x1EDD output fork at 0x2092
+
+The final 0x1EDD output stage is now represented as a separate projection, with the fork controlled by ACC.2 from the XDATA byte at P2:RAM[0x2E]:
+
+- The shared prefix computes R4 = RR(SWAP(F0)) and R3 = R4 & 0xF8.
+- If ACC.2 is clear, the 0x210F branch sets R2=0, R5=RAM[0x2B], masks R4 to three bits, conditionally sets ACC.7 from bit 0x0D, and calls 0x0DB7 with A0=0x80. The helper writes [R5,R2,R3,R4 & 0xBF], updates internal bit 0x0C from outgoing bit 7, and the firmware restores P2 from RAM[0x2D].
+- If ACC.2 is set, the handler transforms the saved direct byte into R2, masks R4, and uses RAM[0x3E] to choose between a nonzero R5/R6/R7 calculation and a zero R5/R6/R7 set. RLC R3 feeds its old bit 7 into RLC R4.
+- That arm clears bit 0x0C, then bit 0x0D may set it and ACC.7 in R4/R7. If bit 0x0A is set, a first direct transaction is sourced from P2 offsets RAM[0x2E]-0x0F through RAM[0x2E]-0x0D; otherwise this transaction is omitted.
+- The arm always emits [RAM[0x2B],R5,R6,R7] and [RAM[0x2B]-1,R2,R3,R4] as direct writes to 0x8000..0x8003.
+
+Regression tests exercise both arms, the optional first transaction, byte wrapping at the record-offset arithmetic boundary through the shared XDATA page model, phase-bit changes, and exact packet contents. This documents and emulates firmware-visible byte transactions only: the receiver IC and meanings of the packet fields remain unverified.
