@@ -38,6 +38,12 @@ struct MASSFirmwareEndpointSlotServiceInput {
     // RAM[0x4A] is consumed by the shared 0x0BD1 post-service continuation.
     // Extended-slot execution replaces this with the value read at 0x0B00.
     std::uint8_t ram4A = 0;
+    std::uint8_t ram2D = 0;
+    // State consumed by the 0x03B1 slot-table/free-list helper.
+    std::uint8_t ram46 = 0;
+    std::uint8_t ram4B = 0;
+    std::uint8_t ram4C = 0;
+    std::uint8_t ram4D = 0;
     std::uint8_t directByte03 = 0;
     std::uint8_t directByte04 = 0;
     std::uint8_t slotIdentifierByteOffset = 0x44u;
@@ -79,7 +85,15 @@ struct MASSFirmwareEndpointSlotServiceResult {
     bool postServiceMarkerWritten = false;
     bool releaseCleanupTriggered = false;
     bool helper03B1Called = false;
+    bool helper03B1Found = false;
+    bool helper03B1ListWalkTerminated = false;
     std::uint8_t ram42Quotient = 0;
+    std::uint8_t helper03B1ScanIndex = 0;
+    std::uint16_t helper03B1ScanIterations = 0;
+    std::uint16_t helper03B1ListWalkIterations = 0;
+    std::uint8_t ram4B = 0;
+    std::uint8_t ram4C = 0;
+    std::uint8_t ram4D = 0;
     std::uint8_t page80R6 = 0;
     std::uint8_t page80R7 = 0;
     std::array<MASSFirmwareEndpointPage80Write, 10> page80Writes{};
@@ -104,6 +118,9 @@ public:
         result.directByte03 = input.directByte03;
         result.directByte04 = input.directByte04;
         result.directByte4A = input.ram4A;
+        result.ram4B = input.ram4B;
+        result.ram4C = input.ram4C;
+        result.ram4D = input.ram4D;
 
         const auto slot4 = memory.read(input.page, add(input.slotBase, 4u));
         if (slot4 != 0u) {
@@ -369,10 +386,112 @@ private:
         return result;
     }
 
+    static std::uint8_t readAbsoluteXData(
+        const MASSFirmwareXDataPageMemory& memory,
+        std::uint16_t address) noexcept {
+        return memory.read(
+            static_cast<std::uint8_t>(address >> 8u),
+            static_cast<std::uint8_t>(address));
+    }
+
+    static MASSFirmwareEndpointSlotServiceResult executeHelper03B1(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result) noexcept {
+        // 0x03B1..0x03DD scans the absolute XDATA list at 0x29D8.
+        const std::uint8_t mask = result.ram42Quotient == 0u ? 0x20u :
+            (result.ram42Quotient == 2u ? 0x80u : 0x40u);
+        std::uint8_t remaining = static_cast<std::uint8_t>(input.ram46 / 3u);
+        std::uint8_t scanIndex = 0u;
+        std::uint16_t scanAddress = 0x29d8u;
+        std::uint8_t matchedByte = 0u;
+
+        // DJNZ executes after the first read. An initial zero therefore wraps
+        // and permits 256 reads, exactly as the 8051 byte counter does.
+        for (;;) {
+            const auto value = readAbsoluteXData(memory, scanAddress);
+            ++result.helper03B1ScanIterations;
+            if ((value & mask) != 0u &&
+                (value & 0x1fu) == input.ram2D) {
+                result.helper03B1Found = true;
+                matchedByte = value;
+                break;
+            }
+            ++scanIndex;
+            ++scanAddress;
+            remaining = static_cast<std::uint8_t>(remaining - 1u);
+            if (remaining == 0u)
+                return result;
+        }
+
+        result.helper03B1ScanIndex = scanIndex;
+        memory.write(static_cast<std::uint8_t>(scanAddress >> 8u),
+                     static_cast<std::uint8_t>(scanAddress),
+                     static_cast<std::uint8_t>(matchedByte & ~mask));
+
+        // 0x03E6..0x03F9 selects P2=RAM[0x2D], clears its category marker,
+        // and writes 0x0F to the corresponding type byte.
+        auto transformed = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(result.ram42Quotient) << 4u) |
+            (result.ram42Quotient >> 4u));
+        transformed = static_cast<std::uint8_t>(
+            (transformed >> 1u) | (static_cast<unsigned>(transformed) << 7u));
+        const auto markerOffset = static_cast<std::uint8_t>(transformed + 0x35u);
+        const auto typeOffset = static_cast<std::uint8_t>(
+            0x70u + result.ram42Quotient);
+        memory.write(input.ram2D, markerOffset, 0x00u);
+        memory.write(input.ram2D, typeOffset, 0x0fu);
+
+        // 0x03FA..0x0407 clears the selected three-byte slot at page 0x29.
+        const auto slotIndex = static_cast<std::uint8_t>(
+            static_cast<unsigned>(scanIndex) * 3u + result.ram42Quotient);
+        memory.write(0x29u,
+                     static_cast<std::uint8_t>(0xc0u + slotIndex), 0x00u);
+        result.ram4B = static_cast<std::uint8_t>(input.ram4B - 1u);
+
+        // 0x040A..0x044A updates the linked-list cursor in page 0x29 E0..FF.
+        if (input.ram4C == slotIndex) {
+            if (input.ram4D == 0x07u) {
+                result.ram4D = 0xffu;
+                result.ram4C = 0xffu;
+            } else {
+                result.ram4C = memory.read(
+                    0x29u, static_cast<std::uint8_t>(0xe0u + slotIndex));
+            }
+            return result;
+        }
+
+        auto linkIndex = input.ram4C;
+        std::uint8_t linkValue = 0u;
+        for (unsigned step = 0u; step < 256u; ++step) {
+            linkValue = memory.read(
+                0x29u, static_cast<std::uint8_t>(0xe0u + linkIndex));
+            ++result.helper03B1ListWalkIterations;
+            if (linkValue == slotIndex) {
+                result.helper03B1ListWalkTerminated = true;
+                break;
+            }
+            linkIndex = linkValue;
+        }
+        if (!result.helper03B1ListWalkTerminated)
+            return result;
+
+        if (input.ram4D == slotIndex) {
+            result.ram4D = linkIndex;
+        } else {
+            const auto nextLink = memory.read(
+                0x29u, static_cast<std::uint8_t>(0xe0u + slotIndex));
+            memory.write(0x29u,
+                         static_cast<std::uint8_t>(0xe0u + linkIndex),
+                         nextLink);
+        }
+        return result;
+    }
+
     // 0x0BD1..0x0C10 is shared by the normal packet/direct paths. The
     // 0x0B11 branch can enter at 0x0BD4, so forcedEntry skips only JNB 0x09.
-    // This models the exact observable page writes; the called 0x03B1 helper
-    // remains an explicit opaque boundary pending its own full projection.
+    // This models the exact observable page writes and executes the bounded
+    // 0x03B1 table/free-list projection using the caller's RAM snapshot.
     static MASSFirmwareEndpointSlotServiceResult executePostService(
         MASSFirmwareXDataPageMemory& memory,
         const MASSFirmwareEndpointSlotServiceInput& input,
@@ -384,7 +503,7 @@ private:
         result.postServiceVisited = true;
         if ((result.directByte4A & 0x80u) != 0u) {
             // 0x0C11 reads the current P2 page at offset 0x2E and tests ACC.1.
-            if ((memory.read(input.page, 0x2eu) & 0x02u) != 0u)
+            if ((memory.read(input.ram2D, 0x2eu) & 0x02u) != 0u)
                 result.internalBit07 = true;
             if (forcedEntry)
                 result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
@@ -392,7 +511,7 @@ private:
         }
 
         // 0x0BD9..0x0BDD: write the slot-service marker to P2:0x44.
-        memory.write(input.page, input.slotIdentifierByteOffset, 0x0fu);
+        memory.write(input.ram2D, input.slotIdentifierByteOffset, 0x0fu);
         result.postServiceMarkerWritten = true;
 
         if (!input.internalBit0A) {
@@ -408,6 +527,7 @@ private:
             (input.ram2B & 0x0fu) / 5u);
         result.helper03B1Called = true;
         result.releaseCleanupTriggered = true;
+        result = executeHelper03B1(memory, input, result);
 
         // 0x0BF2..0x0C0D: select XDATA page 0x80 and send the cleanup tuple.
         result.internalBit0C = input.internalBitE4;

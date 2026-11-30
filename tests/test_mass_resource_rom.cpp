@@ -1740,6 +1740,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     MASSFirmwareXDataPageMemory memory;
     MASSFirmwareEndpointSlotServiceInput input{};
     input.page = 0x29u;
+    input.ram2D = 0x29u;
     input.slotBase = 0x90u;
     input.ram2B = 0x42u;
     input.ram30 = 0x05u;
@@ -1884,26 +1885,39 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     input.internalBit09 = false;
     input.internalBit0A = true;
     input.internalBitE4 = true;
-    input.ram2B = 0x42u;
+    input.ram2B = 0x4au; // low nibble 10 / 5 -> category 2 (mask 0x80)
     input.ram4A = 0x00u;
+    input.ram2D = 0x09u; // P2 page tag stored in low five bits of the IC4 table
+    input.ram46 = 6u;    // two records in the 0x29D8 scan table
+    input.ram4B = 5u;
+    input.ram4C = 2u;
+    input.ram4D = 7u;
+    memory.write(0x29u, 0xd8u, 0x89u); // page tag 0x09 + category bit 0x80
     result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
     assert(result.usedExtendedSlotPath);
     assert(result.postServiceVisited && result.postServiceMarkerWritten);
     assert(result.releaseCleanupTriggered && result.helper03B1Called);
-    assert(result.ram42Quotient == 0u);
+    assert(result.ram42Quotient == 2u);
+    assert(result.helper03B1Found && result.helper03B1ScanIterations == 1u);
+    assert(result.helper03B1ScanIndex == 0u);
+    assert(memory.read(0x29u, 0xd8u) == 0x09u);
+    assert(memory.read(0x09u, 0x45u) == 0x00u);
+    assert(memory.read(0x09u, 0x72u) == 0x0fu);
+    assert(memory.read(0x29u, 0xc2u) == 0x00u);
+    assert(result.ram4B == 4u && result.ram4C == 0xffu && result.ram4D == 0xffu);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceRelease);
-    assert(memory.read(0x29u, 0x44u) == 0x0fu);
+    assert(memory.read(0x09u, 0x44u) == 0x0fu);
     assert(result.internalBit0C);
     assert(result.page80WriteCount == 4u);
     assert(result.page80Writes[0].offset == 0x00u &&
-           result.page80Writes[0].value == 0x41u);
+           result.page80Writes[0].value == 0x49u);
     assert(result.page80Writes[1].offset == 0x01u &&
            result.page80Writes[1].value == 0x00u);
     assert(result.page80Writes[2].offset == 0x02u &&
            result.page80Writes[2].value == 0x00u);
     assert(result.page80Writes[3].offset == 0x03u &&
            result.page80Writes[3].value == 0x80u);
-    assert(memory.read(0x80u, 0x00u) == 0x41u);
+    assert(memory.read(0x80u, 0x00u) == 0x49u);
     assert(memory.read(0x80u, 0x01u) == 0x00u);
     assert(memory.read(0x80u, 0x02u) == 0x00u);
     assert(memory.read(0x80u, 0x03u) == 0x80u);
@@ -1918,7 +1932,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     memory.write(0x29u, 0x35u, 0xa0u);
     memory.write(0x29u, 0x34u, 0x12u);
     memory.write(0x29u, 0xfbu, 0x00u);
-    memory.write(0x29u, 0x2eu, 0x02u);
+    memory.write(0x09u, 0x2eu, 0x02u);
     input.internalBit09 = false;
     input.internalBit0A = true;
     input.internalBitE4 = false;
