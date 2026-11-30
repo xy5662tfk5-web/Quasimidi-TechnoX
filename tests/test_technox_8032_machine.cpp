@@ -281,6 +281,24 @@ int main(int argc, char** argv) {
     bridgeMachine->writeExternal(0x8002u, 0xc3u);
     assert(bridgeBackend->firmwareCommandPacketCount() == 1u);
 
+    // 0x0DCE/0x0E21 use register-3 values 0x40/0xC0 as phase strobes.
+    // Even after registers 0,1,2, these are not a fourth payload byte:
+    // the 0x0DB7 builder clears R4 bit 6 before a genuine packet write.
+    const auto packetsBeforeHandshakeStrobes =
+        bridgeBackend->firmwareCommandPacketCount();
+    const auto machinePacketsBeforeHandshakeStrobes =
+        bridgeMachine->soundCommandPacketCount();
+    for (const auto strobe : std::array<std::uint8_t, 2>{{0x40u, 0xc0u}}) {
+        bridgeMachine->writeExternal(0x8000u, 0xa1u);
+        bridgeMachine->writeExternal(0x8001u, 0xb2u);
+        bridgeMachine->writeExternal(0x8002u, 0xc3u);
+        bridgeMachine->writeExternal(0x8003u, strobe);
+        assert(bridgeBackend->firmwareCommandPacketCount() ==
+               packetsBeforeHandshakeStrobes);
+        assert(bridgeMachine->soundCommandPacketCount() ==
+               machinePacketsBeforeHandshakeStrobes);
+    }
+
     std::array<bool, 4> bridgeRegisterWritesSeen{};
     std::array<bool, 7> bridgeKindsSeen{};
     bool mode2FF10MemoryWriteSeen = false;
