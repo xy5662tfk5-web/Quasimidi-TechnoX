@@ -84,6 +84,25 @@ public:
         ++externalMemoryWriteCount;
     }
 
+    struct ControlState {
+        technox::TechnoX8032Machine::SoundHostBusContext context{};
+        std::uint8_t previousPort2 = 0xffu;
+        std::uint8_t previousPort3 = 0xffu;
+        std::uint8_t previousSoundBusMode = 0;
+    };
+
+    void onBusControlState(
+        const technox::TechnoX8032Machine::SoundHostBusContext& context,
+        std::uint8_t previousPort2,
+        std::uint8_t previousPort3,
+        std::uint8_t previousSoundBusMode) noexcept override {
+        if (controlStateCount < controlStates.size())
+            controlStates[controlStateCount] = ControlState{
+                context, previousPort2, previousPort3, previousSoundBusMode
+            };
+        ++controlStateCount;
+    }
+
     std::array<std::uint8_t, 4> readValues{{0xa0u, 0xb1u, 0xc2u, 0xd3u}};
     std::array<technox::TechnoX8032Machine::SoundHostBusContext, 4> readContexts{};
     std::array<std::size_t, 4> readCounts{};
@@ -104,6 +123,8 @@ public:
     std::uint8_t externalMemoryWriteValue = 0;
     technox::TechnoX8032Machine::SoundHostBusContext externalMemoryReadContext{};
     technox::TechnoX8032Machine::SoundHostBusContext externalMemoryWriteContext{};
+    std::array<ControlState, 16> controlStates{};
+    std::size_t controlStateCount = 0;
 };
 
 class FX1CatalogProbeBackend final : public technox::IMASSVoiceBackend {
@@ -425,6 +446,39 @@ int main(int argc, char** argv) {
     assert(peripheral.externalMemoryReadContext.soundBusMode == 0x02u);
     assert(peripheralMachine->soundMemoryReadTraceAt(0).responseFromPeripheral);
     assert(peripheralMachine->soundMemoryReadTraceAt(0).value == 0xa5u);
+
+    // Forward P3 reset, P2 control pins and SFR 0x8E bus-mode changes to the
+    // attached peripheral after the 8032 state has been updated.
+    auto controlMachine = std::make_unique<TechnoX8032Machine>();
+    controlMachine->reset();
+    SoundHostPeripheralProbe controlPeripheral;
+    controlMachine->setSoundHostPeripheral(&controlPeripheral);
+    const auto initialP2 = controlMachine->readPortLatch(0xa0u);
+    const auto initialP3 = controlMachine->readPortLatch(0xb0u);
+    controlMachine->writeInternal(0xb0u,
+        static_cast<std::uint8_t>(initialP3 | 0x04u));
+    controlMachine->writeInternal(0xb0u,
+        static_cast<std::uint8_t>(initialP3 & ~0x04u));
+    assert(controlPeripheral.controlStateCount == 2u);
+    const auto& resetAsserted = controlPeripheral.controlStates[1];
+    assert(resetAsserted.previousPort3 ==
+           static_cast<std::uint8_t>(initialP3 | 0x04u));
+    assert(resetAsserted.context.port3 ==
+           static_cast<std::uint8_t>(initialP3 & ~0x04u));
+    assert(!resetAsserted.context.soundDeviceResetReleased);
+    controlMachine->writeInternal(0xb0u,
+        static_cast<std::uint8_t>(initialP3 | 0x04u));
+    assert(controlPeripheral.controlStates[2].context.soundDeviceResetReleased);
+    controlMachine->writeInternal(0xa0u, 0x5au);
+    assert(controlPeripheral.controlStates[3].previousPort2 == initialP2);
+    assert(controlPeripheral.controlStates[3].context.port2 == 0x5au);
+    controlMachine->writeInternal(0x8eu, 0x02u);
+    assert(controlPeripheral.controlStateCount == 5u);
+    const auto& modeChanged = controlPeripheral.controlStates[4];
+    assert(modeChanged.previousSoundBusMode == 0u);
+    assert(modeChanged.context.soundBusMode == 0x02u);
+    assert(modeChanged.context.port2 == 0x5au);
+    assert(modeChanged.context.soundDeviceResetReleased);
 
     machine.writeExternal(0x8000u, 0x11u);
     // Re-selecting the same device index returns the independently supplied response.
