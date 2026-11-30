@@ -23,6 +23,8 @@ Add \`--all-512\` to create all 4 x 128 catalog identities. This creates synthet
 
 ## Playback and architecture boundary
 
+The default sustained loop is 1024 cycles (about 3.9 seconds at C4), with a slow seam-safe harmonic-balance sweep. This replaces the earlier 64-cycle loop (about 0.245 seconds at C4), which repeated rapidly and sounded like a static test tone. One-shot plucks, bells, percussion and effects keep their own decaying behavior. These are still synthetic audition sounds, not reconstructed factory patches.
+
 The PCM is routed through the existing \`SAM9407VoiceBackend\` sample memory reader, which is installed behind \`MASSAudioEngine\`; notes still arrive through the current Part/VoiceSlot routing. The backend's \`MASSOriginalVoiceProgramRuntime\` remains active for program binding and firmware resource tracking.
 
 This generator does **not** decode IC51 command streams into PCM, infer the internal waveform-ROM address map, model the original filter/envelope/FX DSP, or claim that the installed TechnoX hardware uses a SAM9407. It is a temporary, replaceable external sample bank for validating audible program selection, sample playback, pitch, looping, and the current voice path. Original IC4/IC51 binaries, their firmware resource images, all 50 Performance records, and opaque SysEx bytes remain unchanged.
