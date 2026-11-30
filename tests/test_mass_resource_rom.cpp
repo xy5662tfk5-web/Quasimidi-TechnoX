@@ -1412,30 +1412,6 @@ void testOriginalVoiceProgramRuntime(
     assert(runtime.queuedPacketCount(4) == retriedAfterDrain.packetCount);
     while (runtime.consumeQueuedBatch(4)) {}
 
-    // A pitch command still requiring its IC4 interpolation snapshot is not
-    // consumed or enqueued by the transport handoff.
-    bool foundDeferredPitch = false;
-    for (std::size_t i = 0; i < normal->stream.commands.size(); ++i) {
-        if (normal->stream.commands[i].kind != MASSResourceCommandKind::pitchParameter)
-            continue;
-        runtime.rewindCommandStream(4, false);
-        for (std::size_t j = 0; j < i; ++j) {
-            MASSFirmwarePacketPlan ignored{};
-            if (!runtime.stageNextCommand(4, false, packetState, ignored))
-                break;
-            while (runtime.consumeQueuedPacket(4)) {}
-        }
-        const auto cursorBefore = runtime.commandCursor(4, false);
-        MASSFirmwarePacketPlan deferred{};
-        if (!runtime.stageNextCommand(4, false, MASSFirmwareCommandBoundaryState{}, deferred) &&
-            runtime.commandCursor(4, false) == cursorBefore &&
-            runtime.queuedPacketCount(4) == 0u) {
-            foundDeferredPitch = true;
-            break;
-        }
-    }
-    assert(foundDeferredPitch);
-
     // Consume a real factory group-08 command from the selected voice cursor,
     // while injecting only the still-unresolved 1D2F address-boundary state
     // and a deterministic code-ROM image for the three MOVC table bytes.
@@ -1459,6 +1435,26 @@ void testOriginalVoiceProgramRuntime(
                 }
             }
             if (pitchCommandIndex == resource->stream.commands.size()) continue;
+
+            // Use the actual factory pitch record found above. Do not assume
+            // the earlier packet-producing preset also contains group 0x08.
+            const auto deferredPitchProjection =
+                MASSFirmwareResourceCommandPlanner::plan(
+                    resource->stream.commands[pitchCommandIndex],
+                    MASSFirmwareCommandBoundaryState{});
+            assert(deferredPitchProjection.status ==
+                   MASSFirmwarePacketPlanStatus::requiresPitchHandlerState);
+            runtime.rewindCommandStream(4, false);
+            for (std::size_t commandIndex = 0;
+                 commandIndex < pitchCommandIndex; ++commandIndex)
+                assert(runtime.advanceCommand(4, false));
+            const auto deferredPitchCursor = runtime.commandCursor(4, false);
+            MASSFirmwarePacketPlan deferredPitchBatch{};
+            assert(!runtime.stageNextCommand(
+                4, false, MASSFirmwareCommandBoundaryState{},
+                deferredPitchBatch));
+            assert(runtime.commandCursor(4, false) == deferredPitchCursor);
+            assert(runtime.queuedPacketCount(4) == 0u);
 
             std::vector<std::uint8_t> pitchCodeROM(0x20000u, 0xffu);
             constexpr std::uint16_t targetTableAddress = 0x5000u;
