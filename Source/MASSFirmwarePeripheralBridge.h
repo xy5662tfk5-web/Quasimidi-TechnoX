@@ -54,6 +54,7 @@ public:
         packet.instructionPC = source.instructionPC;
         packet.returnPC = source.returnPC;
         packet.machineCycle = source.machineCycle;
+        packet.eventSequence = source.eventSequence;
         packet.deviceIndex = source.deviceIndex;
         packet.port2 = source.port2;
         packet.port3 = source.port3;
@@ -121,6 +122,7 @@ private:
         MASSFirmwareHostBusContext result{};
         result.instructionPC = source.instructionPC;
         result.machineCycle = source.machineCycle;
+        result.eventSequence = source.eventSequence;
         result.deviceIndex = source.deviceIndex;
         result.port2 = source.port2;
         result.port3 = source.port3;
