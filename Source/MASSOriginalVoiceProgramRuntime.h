@@ -3,6 +3,7 @@
 #include "MASSResourceROM.h"
 #include "MASSFirmwareResourceCommandPlanner.h"
 #include "MASSFirmwarePitchParameterExecution.h"
+#include "MASSFirmwareXDataPageMemory.h"
 #include "MASSVoiceManager.h"
 
 #include <array>
@@ -208,10 +209,10 @@ public:
     }
 
     // Transactionally stage a firmware-classified command. 0x0DB7 packets are
-    // copied into the bounded per-voice transport queue; record-only plans
-    // (currently the 0x1BEF [0x38,R2,R3,R4] write) are returned in stagedPlan
-    // for the caller to apply to the P2-selected XDATA page. Snapshot-dependent
-    // commands and packet batches that do not fit remain at the cursor.
+    // copied into the bounded per-voice transport queue. The 0x1BEF
+    // [0x38,R2,R3,R4] record write is applied to the shared P2:R0 XDATA image;
+    // it is not reclassified as a mailbox packet. Snapshot-dependent commands
+    // and packet batches that do not fit remain at the cursor.
     bool stageNextCommand(
         int voiceIndex, bool firmwareFlag0ASet,
         const MASSFirmwareCommandBoundaryState& state,
@@ -251,6 +252,9 @@ public:
             queue.batchCount = previousBatchCount;
             return false;
         }
+        if (preview.status == MASSFirmwarePacketPlanStatus::recordWriteReady)
+            xdataMemory_.writeRecord(
+                preview.recordPage, preview.recordOffset, preview.recordBytes);
         stagedPlan = preview;
         return true;
     }
@@ -367,8 +371,14 @@ public:
             case MASSFirmwarePacketPlanStatus::ready:
             case MASSFirmwarePacketPlanStatus::fillerSlotOnly:
             case MASSFirmwarePacketPlanStatus::streamAdvanceOnly:
-            case MASSFirmwarePacketPlanStatus::recordWriteReady:
             case MASSFirmwarePacketPlanStatus::extendedBranchSuppressed:
+                (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
+                break;
+            case MASSFirmwarePacketPlanStatus::recordWriteReady:
+                // This branch writes the IC4 record buffer, not the 0x8000
+                // external-device mailbox. Apply it to writable XDATA first.
+                xdataMemory_.writeRecord(
+                    result.recordPage, result.recordOffset, result.recordBytes);
                 (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
                 break;
             case MASSFirmwarePacketPlanStatus::commandStreamExhausted:
@@ -429,6 +439,21 @@ public:
     // Read access to the reconstructed startup memory window is intentionally
     // range-checked. This exposes bytes to a future verified decoder without
     // assigning them a PCM/sample interpretation.
+    // Writable IC4 XDATA work memory (P2 selects page, offset wraps at 0xFF).
+    std::uint8_t readXData(std::uint8_t page, std::uint8_t offset) const noexcept {
+        return xdataMemory_.read(page, offset);
+    }
+    void writeXData(std::uint8_t page, std::uint8_t offset,
+                    std::uint8_t value) noexcept {
+        xdataMemory_.write(page, offset, value);
+    }
+    void clearXData(std::uint8_t value = 0u) noexcept {
+        xdataMemory_.clear(value);
+    }
+    const MASSFirmwareXDataPageMemory& xdataMemory() const noexcept {
+        return xdataMemory_;
+    }
+
     bool readExternalSoundMemory(std::uint16_t address,
                                  std::uint8_t& value) const noexcept {
         if (externalSoundMemoryImage_ == nullptr ||
@@ -478,6 +503,7 @@ private:
     const MASSIC51ExternalSoundMemoryImage* externalSoundMemoryImage_ = nullptr;
     std::array<VoiceProgramBinding, kVoiceCount> voices_{};
     std::array<PacketQueue, kVoiceCount> packetQueues_{};
+    MASSFirmwareXDataPageMemory xdataMemory_{};
 
     static constexpr bool validVoice(int voiceIndex) noexcept {
         return voiceIndex >= 0 && voiceIndex < static_cast<int>(kVoiceCount);

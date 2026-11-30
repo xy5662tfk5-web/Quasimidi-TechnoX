@@ -1330,6 +1330,56 @@ void testOriginalVoiceProgramRuntime(
     }
     assert(foundRuntimePacket);
 
+    // Stage one real flag-0x0A group-00 command through the live program
+    // binding. The [0x38,R2,R3,R4] record must land in P2:R0 XDATA, with
+    // R0 wrapping inside the same page and no 0x0DB7 packet being queued.
+    bool foundRuntimeRecordWrite = false;
+    MASSFirmwareCommandBoundaryState recordState{};
+    recordState.flag0A = true;
+    recordState.ram2D = 0x29u;
+    recordState.ram2E = 0xfeu;
+    for (int bank = 0; bank < 4 && !foundRuntimeRecordWrite; ++bank) {
+        for (int sound = 0; sound < 128 && !foundRuntimeRecordWrite; ++sound) {
+            voice.bankNumber = static_cast<std::uint8_t>(bank);
+            voice.soundNumber = static_cast<std::uint8_t>(sound);
+            assert(runtime.noteOn(4, voice));
+            const auto* resource = runtime.programForVoice(4, true);
+            if (resource == nullptr) continue;
+            std::size_t recordIndex = resource->stream.commands.size();
+            for (std::size_t i = 0; i < resource->stream.commands.size(); ++i) {
+                const auto& candidate = resource->stream.commands[i];
+                if (candidate.kind == MASSResourceCommandKind::conditionalRecord &&
+                    !candidate.branchesToExtendedCommand && candidate.length == 4u) {
+                    recordIndex = i;
+                    break;
+                }
+            }
+            if (recordIndex == resource->stream.commands.size()) continue;
+
+            const auto sourceCommand = resource->stream.commands[recordIndex];
+            runtime.rewindCommandStream(4, true);
+            for (std::size_t i = 0; i < recordIndex; ++i)
+                assert(runtime.advanceCommand(4, true));
+
+            MASSFirmwarePacketPlan recordPlan{};
+            assert(runtime.stageNextCommand(4, true, recordState, recordPlan));
+            assert(recordPlan.status == MASSFirmwarePacketPlanStatus::recordWriteReady);
+            assert(recordPlan.writesRecord && recordPlan.packetCount == 0u);
+            assert((recordPlan.recordBytes == std::array<std::uint8_t, 4>{{
+                0x38u, sourceCommand.bytes[1], sourceCommand.bytes[2], sourceCommand.bytes[3]
+            }}));
+            assert(runtime.readXData(0x29u, 0xfeu) == 0x38u);
+            assert(runtime.readXData(0x29u, 0xffu) == sourceCommand.bytes[1]);
+            assert(runtime.readXData(0x29u, 0x00u) == sourceCommand.bytes[2]);
+            assert(runtime.readXData(0x29u, 0x01u) == sourceCommand.bytes[3]);
+            assert(runtime.readXData(0x2au, 0x00u) == 0u);
+            assert(runtime.commandCursor(4, true) == recordIndex + 1u);
+            assert(runtime.queuedPacketCount(4) == 0u);
+            foundRuntimeRecordWrite = true;
+        }
+    }
+    assert(foundRuntimeRecordWrite);
+
     // The transport queue stages complete packet batches before committing
     // the IC51 cursor. Its payload is deliberately still opaque to the DSP.
     const auto* stagedResource = runtime.programForVoice(4, false);
@@ -1672,6 +1722,33 @@ void testResourceSelectionRecordParser() {
         page.data(), page.size(), 9, parsed));
     assert(!MASSResourceSelectionRecordParser::parse(
         nullptr, page.size(), 0, parsed));
+}
+
+
+void testFirmwareXDataPageMemory() {
+    MASSFirmwareXDataPageMemory memory;
+    assert(memory.read(0x29u, 0xfeu) == 0u);
+    assert(memory.bytesWritten() == 0u);
+
+    const std::array<std::uint8_t, 4> record{{0x38u, 0xa1u, 0xb2u, 0xc3u}};
+    memory.writeRecord(0x29u, 0xfeu, record);
+    assert(memory.read(0x29u, 0xfeu) == 0x38u);
+    assert(memory.read(0x29u, 0xffu) == 0xa1u);
+    assert(memory.read(0x29u, 0x00u) == 0xb2u);
+    assert(memory.read(0x29u, 0x01u) == 0xc3u);
+    assert(memory.read(0x2au, 0x00u) == 0u);
+    assert(memory.read(0x2au, 0x01u) == 0u);
+    assert(memory.bytesWritten() == 4u);
+
+    memory.write(0x2au, 0x00u, 0x5au);
+    assert(memory.read(0x29u, 0x00u) == 0xb2u);
+    assert(memory.read(0x2au, 0x00u) == 0x5au);
+    assert(memory.bytesWritten() == 5u);
+
+    memory.clear(0xffu);
+    assert(memory.read(0x29u, 0xfeu) == 0xffu);
+    assert(memory.read(0x2au, 0x00u) == 0xffu);
+    assert(memory.bytesWritten() == 0u);
 }
 
 void testFirmwareResourceCommandPlanner() {
@@ -2704,6 +2781,7 @@ int main(int argc, char** argv) {
     if (argc > 2)
         testActualFirmwareROMTables(argv[2]);
     testResourceSelectionRecordParser();
+    testFirmwareXDataPageMemory();
     testFirmwareResourceCommandPlanner();
     testCommandRegisterFieldDecoders();
     testMultiParameterPacketSequenceBuilder();

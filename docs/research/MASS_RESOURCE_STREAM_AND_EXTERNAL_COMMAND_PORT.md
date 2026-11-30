@@ -112,6 +112,13 @@ The interpreter initializes a 16-iteration counter (`RAM[0x2C] = 0x10`). The cal
 
 After each slot, it increments `RAM[0x2E]` by 8 and `RAM[0x2B]` by 1. This fills 16 eight-byte records at offsets `0x80, 0x88, ... 0xF8` within one XDATA page selected by `RAM[0x2D]`. The companion one-byte slot identifiers/status values at offsets `0x70..0x7F` are scanned by `0x0D0E`. The page value is derived from `RAM[0x3E] & 0x1F`; startup code initializes the 32 pages `0x00..0x1F` using the page map at `0x0078`. The exact meaning of each page (Part, voice, or resource workspace) remains unresolved.
 
+
+### 2.2 Writable P2:R0 XDATA execution
+
+\`MASSFirmwareXDataPageMemory\` is a separate 64-KiB writable IC4 work-memory image. It models the observed \`MOVX @R0\` addressing rule: P2 selects the 256-byte page, R0 selects the low-byte offset, and an increment wraps from \`0xFF\` to \`0x00\` without changing P2.
+
+The original voice runtime now applies a \`recordWriteReady\` plan to that memory before committing the IC51 command cursor. The four bytes are written in order; the operation does not enqueue a 0x0DB7 packet. This work-memory image is intentionally separate from the immutable IC51-derived \`C000-FFFF\` startup window. The page-memory model establishes byte/address behavior only; it does not assign a DSP meaning to the stored record.
+
 ## 3. Pitch and parameter arithmetic
 
 Handler `0x1C61` uses the 12-entry table at `0x11F0`:
