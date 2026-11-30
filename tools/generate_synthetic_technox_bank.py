@@ -223,11 +223,11 @@ def synthesize_pcm(bank: int, program: int, name: str, sample_rate: int,
         for i in range(loop_end + release_frames):
             loop_position = i - attack_frames
             phase = 2.0 * math.pi * cycles * loop_position / loop_frames
-            # Two complete, seam-safe timbre movements fit inside every loop.
+            # One complete, seam-safe timbre movement fits inside every loop.
             # The old 64-cycle image repeated at ~4.1 Hz around C4 and sounded
             # like a static test oscillator. Longer loops plus moving partial
             # balance give sustained programs audible spectral motion.
-            motion_phase = 2.0 * math.pi * 2.0 * loop_position / loop_frames
+            motion_phase = 2.0 * math.pi * loop_position / loop_frames
             motion = math.sin(motion_phase)
             brightness = 0.68 + 0.27 * motion
             moving_weights = [
