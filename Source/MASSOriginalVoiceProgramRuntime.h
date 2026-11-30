@@ -234,14 +234,20 @@ public:
         int voiceIndex, bool firmwareFlag0ASet,
         const MASSFirmwareROMView& firmwareROM,
         const MASS1C61PitchExecutionSnapshot& snapshot) noexcept {
-        const auto* command = nextCommand(voiceIndex, firmwareFlag0ASet);
+        const auto* command = peekNextCommand(voiceIndex, firmwareFlag0ASet);
         if (command == nullptr) {
             MASS1C61PitchExecutionResult exhausted{};
             exhausted.status = MASS1C61PitchExecutionStatus::commandStreamExhausted;
             return exhausted;
         }
-        return MASS1C61PitchParameterExecutionProjection::execute(
+        auto result = MASS1C61PitchParameterExecutionProjection::execute(
             firmwareROM, *command, snapshot);
+        // A group-08 command is committed only after the complete captured
+        // handler state has produced a valid result. Missing snapshots or
+        // failed table reads leave the cursor on this command for retry.
+        if (result.ready())
+            (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
+        return result;
     }
 
     std::size_t commandCursor(int voiceIndex, bool firmwareFlag0ASet) const noexcept {
