@@ -27,7 +27,8 @@ constexpr int kPartStateBytesV6 = kPartStateBytesV5 + 1;
 QuasimidiTechnoXAudioProcessor::QuasimidiTechnoXAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       voiceBackend(std::make_unique<technox::SAM9407VoiceBackend>()),
-      massEngine(voiceBackend.get())
+      massEngine(voiceBackend.get()),
+      firmwarePeripheralBridge(massEngine)
 {
     for (auto& performance : partValues)
         for (auto& part : performance)
@@ -78,6 +79,9 @@ QuasimidiTechnoXAudioProcessor::QuasimidiTechnoXAudioProcessor()
             firmwareMachine.reset();
         }
     }
+    if (firmwareMachine != nullptr)
+        firmwareMachine->setSoundHostPeripheral(&firmwarePeripheralBridge);
+
     if (firmwareMachine != nullptr && resourceROM.isLoaded()) {
         // Extract the firmware-visible, descrambled IC4 code once on startup.
         // The FX catalog then resolves both IC51 banks and every block stream
