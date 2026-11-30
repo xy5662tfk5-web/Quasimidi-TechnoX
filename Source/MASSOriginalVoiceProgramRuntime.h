@@ -11,6 +11,13 @@
 
 namespace technox {
 
+struct MASSFirmwareQueuedPacketBatch {
+    // One IC51 command may emit up to three ordered 0x0DB7 packets.
+    // Keep that transaction boundary intact when handing packets downstream.
+    std::array<MASSFirmwarePlannedPacket, 3> packets{};
+    std::uint8_t packetCount = 0;
+};
+
 // Real-time-safe binding between an allocated host voice and the immutable
 // IC51 program streams decoded at startup. This is the first original-resource
 // execution boundary: it binds the exact selected bank/program and retains
@@ -225,27 +232,78 @@ public:
         // visible until every packet has a queue slot. The queue is private to
         // this runtime, so the reservation cannot be interleaved by a consumer.
         if (queue.count > kMaximumQueuedPackets ||
-            preview.packetCount > kMaximumQueuedPackets - queue.count)
+            preview.packetCount > kMaximumQueuedPackets - queue.count ||
+            (preview.packetCount != 0u &&
+             queue.batchCount >= kMaximumQueuedPackets))
             return false;
 
         const auto previousCount = queue.count;
+        const auto previousBatchCount = queue.batchCount;
         for (std::size_t i = 0; i < preview.packetCount; ++i) {
             const auto tail = (queue.head + queue.count) % kMaximumQueuedPackets;
             queue.packets[tail] = preview.packets[i];
             ++queue.count;
         }
+        if (preview.packetCount != 0u) {
+            const auto batchTail =
+                (queue.batchHead + queue.batchCount) % kMaximumQueuedPackets;
+            queue.batchPacketCounts[batchTail] = preview.packetCount;
+            ++queue.batchCount;
+        }
 
         // Commit the IC51 cursor last. If the binding became invalid between
-        // preview and commit, roll back the reserved queue slots and retain the
-        // command for a later retry.
+        // preview and commit, roll back both packet and batch reservations.
         if (!advanceCommand(voiceIndex, firmwareFlag0ASet)) {
             queue.count = previousCount;
+            queue.batchCount = previousBatchCount;
             return false;
         }
         stagedPlan = preview;
         return true;
     }
 
+    // Copy the complete next command batch for an atomic downstream handoff.
+    // The returned value owns its bytes and does not expose the queue storage.
+    bool peekQueuedBatch(
+        int voiceIndex, MASSFirmwareQueuedPacketBatch& batch) const noexcept {
+        batch = MASSFirmwareQueuedPacketBatch{};
+        if (!validVoice(voiceIndex))
+            return false;
+        const auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
+        if (queue.batchCount == 0u)
+            return false;
+        const auto count = queue.batchPacketCounts[queue.batchHead];
+        if (count == 0u || count > batch.packets.size() || count > queue.count)
+            return false;
+        batch.packetCount = count;
+        for (std::size_t i = 0; i < count; ++i)
+            batch.packets[i] =
+                queue.packets[(queue.head + i) % kMaximumQueuedPackets];
+        return true;
+    }
+
+    // Consume every remaining packet from exactly one command transaction.
+    // A downstream transport must use this API rather than infer batch
+    // boundaries from adjacent four-byte packets.
+    bool consumeQueuedBatch(int voiceIndex) noexcept {
+        if (!validVoice(voiceIndex))
+            return false;
+        auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
+        if (queue.batchCount == 0u)
+            return false;
+        const auto count = queue.batchPacketCounts[queue.batchHead];
+        if (count == 0u || count > queue.count)
+            return false;
+        queue.head = (queue.head + count) % kMaximumQueuedPackets;
+        queue.count -= count;
+        queue.batchHead = (queue.batchHead + 1u) % kMaximumQueuedPackets;
+        --queue.batchCount;
+        return true;
+    }
+
+    // Legacy packet-at-a-time access remains available for diagnostics. It
+    // updates the batch descriptor, while production transport should prefer
+    // peekQueuedBatch/consumeQueuedBatch to preserve command atomicity.
     const MASSFirmwarePlannedPacket* peekQueuedPacket(int voiceIndex) const noexcept {
         if (!validVoice(voiceIndex))
             return nullptr;
@@ -257,10 +315,18 @@ public:
         if (!validVoice(voiceIndex))
             return false;
         auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
-        if (queue.count == 0u)
+        if (queue.count == 0u || queue.batchCount == 0u)
+            return false;
+        auto& batchCount = queue.batchPacketCounts[queue.batchHead];
+        if (batchCount == 0u)
             return false;
         queue.head = (queue.head + 1u) % kMaximumQueuedPackets;
         --queue.count;
+        --batchCount;
+        if (batchCount == 0u) {
+            queue.batchHead = (queue.batchHead + 1u) % kMaximumQueuedPackets;
+            --queue.batchCount;
+        }
         return true;
     }
 
@@ -268,6 +334,12 @@ public:
         if (!validVoice(voiceIndex))
             return 0u;
         return packetQueues_[static_cast<std::size_t>(voiceIndex)].count;
+    }
+
+    std::size_t queuedBatchCount(int voiceIndex) const noexcept {
+        if (!validVoice(voiceIndex))
+            return 0u;
+        return packetQueues_[static_cast<std::size_t>(voiceIndex)].batchCount;
     }
 
     // Consume one immutable IC51 command and route its already-decoded kind
@@ -367,8 +439,11 @@ public:
 private:
     struct PacketQueue {
         std::array<MASSFirmwarePlannedPacket, kMaximumQueuedPackets> packets{};
+        std::array<std::uint8_t, kMaximumQueuedPackets> batchPacketCounts{};
         std::size_t head = 0;
         std::size_t count = 0;
+        std::size_t batchHead = 0;
+        std::size_t batchCount = 0;
     };
 
     const MASSResourceProgramCatalog* programCatalog_ = nullptr;
