@@ -201,13 +201,30 @@ public:
     MASSFirmwarePacketPlan planNextCommand(
         int voiceIndex, bool firmwareFlag0ASet,
         const MASSFirmwareCommandBoundaryState& state) noexcept {
-        const auto* command = nextCommand(voiceIndex, firmwareFlag0ASet);
+        const auto* command = peekNextCommand(voiceIndex, firmwareFlag0ASet);
         if (command == nullptr) {
             MASSFirmwarePacketPlan exhausted{};
             exhausted.status = MASSFirmwarePacketPlanStatus::commandStreamExhausted;
             return exhausted;
         }
-        return MASSFirmwareResourceCommandPlanner::plan(*command, state);
+        auto result = MASSFirmwareResourceCommandPlanner::plan(*command, state);
+        // The IC51 cursor advances only when the command's firmware path is
+        // fully classified. Snapshot-dependent commands remain pending so
+        // the caller can collect IC4 state and retry the same record.
+        switch (result.status) {
+            case MASSFirmwarePacketPlanStatus::ready:
+            case MASSFirmwarePacketPlanStatus::fillerSlotOnly:
+            case MASSFirmwarePacketPlanStatus::streamAdvanceOnly:
+            case MASSFirmwarePacketPlanStatus::extendedBranchSuppressed:
+                (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
+                break;
+            case MASSFirmwarePacketPlanStatus::commandStreamExhausted:
+            case MASSFirmwarePacketPlanStatus::requiresPitchHandlerState:
+            case MASSFirmwarePacketPlanStatus::requiresConditionalHandlerState:
+            case MASSFirmwarePacketPlanStatus::invalidCommand:
+                break;
+        }
+        return result;
     }
 
     // Preview a group-08 command against a partial or complete captured
