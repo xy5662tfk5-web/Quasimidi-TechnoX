@@ -20,7 +20,7 @@ enum class MASSFirmwareEndpointServiceStatus : std::uint8_t {
     malformedInput
 };
 
-struct MASSFirmwareEndpointServiceInput {
+struct MASSFirmwareEndpointSlotServiceInput {
     std::uint8_t page = 0;
     std::uint8_t slotBase = 0;
     std::uint8_t ram2B = 0;
@@ -38,7 +38,7 @@ struct MASSFirmwareEndpointServiceInput {
     std::uint8_t slotIdentifierByteOffset = 0x44u;
 };
 
-struct MASSFirmwareEndpointServiceResult {
+struct MASSFirmwareEndpointSlotServiceResult {
     MASSFirmwareEndpointServiceStatus status =
         MASSFirmwareEndpointServiceStatus::malformedInput;
 
@@ -73,10 +73,10 @@ struct MASSFirmwareEndpointServiceResult {
 // This is deliberately a firmware-state projection, not a sound-chip model.
 class MASSFirmwareEndpointSlotServiceProjection {
 public:
-    static MASSFirmwareEndpointServiceResult execute(
+    static MASSFirmwareEndpointSlotServiceResult execute(
         MASSFirmwareXDataPageMemory& memory,
-        const MASSFirmwareEndpointServiceInput& input) noexcept {
-        MASSFirmwareEndpointServiceResult result{};
+        const MASSFirmwareEndpointSlotServiceInput& input) noexcept {
+        MASSFirmwareEndpointSlotServiceResult result{};
         result.f0 = memory.read(input.page, add(input.slotBase, 1u));
         result.bRegister = input.bRegister;
         result.internalBit09 = input.internalBit09;
@@ -177,10 +177,10 @@ private:
             (value >> 1u) | (static_cast<unsigned>(value) << 7u));
     }
 
-    static MASSFirmwareEndpointServiceResult prepareShortPacket(
+    static MASSFirmwareEndpointSlotServiceResult prepareShortPacket(
         MASSFirmwareXDataPageMemory& memory,
-        const MASSFirmwareEndpointServiceInput& input,
-        MASSFirmwareEndpointServiceResult result) noexcept {
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result) noexcept {
         // 0x0A9D..0x0AAC: clear bit 09, SWAP/RR F0 to R4, derive R3,
         // mask direct byte 04, then set R2=0.
         result.internalBit09 = false;
@@ -192,10 +192,10 @@ private:
         return preparePacketOrDirect(memory, input, result, false);
     }
 
-    static MASSFirmwareEndpointServiceResult executeExtended(
+    static MASSFirmwareEndpointSlotServiceResult executeExtended(
         MASSFirmwareXDataPageMemory& memory,
-        const MASSFirmwareEndpointServiceInput& input,
-        MASSFirmwareEndpointServiceResult result) noexcept {
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result) noexcept {
         result.usedExtendedSlotPath = true;
         const auto selector = static_cast<std::uint8_t>(
             memory.read(input.page, add(input.slotBase, 2u)) & 0x03u);
@@ -260,10 +260,10 @@ private:
         return preparePacketOrDirect(memory, input, result, true);
     }
 
-    static MASSFirmwareEndpointServiceResult preparePacketOrDirect(
+    static MASSFirmwareEndpointSlotServiceResult preparePacketOrDirect(
         MASSFirmwareXDataPageMemory& memory,
-        const MASSFirmwareEndpointServiceInput& input,
-        MASSFirmwareEndpointServiceResult result,
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result,
         bool extended) noexcept {
         // 0x0B3F reads status byte +0; bit 2 chooses the direct 0x0B5C path.
         const auto slotStatus = memory.read(input.page, input.slotBase);

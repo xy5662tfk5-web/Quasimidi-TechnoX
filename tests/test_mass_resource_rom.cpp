@@ -1738,7 +1738,7 @@ void testResourceSelectionRecordParser() {
 
 void testMASSFirmwareEndpointSlotServiceProjection() {
     MASSFirmwareXDataPageMemory memory;
-    MASSFirmwareEndpointServiceInput input{};
+    MASSFirmwareEndpointSlotServiceInput input{};
     input.page = 0x29u;
     input.slotBase = 0x90u;
     input.ram2B = 0x42u;
@@ -1752,7 +1752,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     memory.write(0x29u, 0x94u, 0x00u);
     memory.write(0x29u, 0x93u, 0x00u);
     memory.write(0x29u, 0x92u, 0x00u);
-    MASSFirmwareEndpointServiceResult result{};
+    MASSFirmwareEndpointSlotServiceResult result{};
     result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
     assert(result.status == MASSFirmwareEndpointServiceStatus::returnedWithoutUpdate);
     assert(result.f0 == 0x24u && result.bRegister == 0x33u);

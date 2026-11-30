@@ -2554,3 +2554,17 @@ The reachable IC4 disassembly gives this exact sequence; endpoint field names an
 7. 0x0D80 then sets bit 0x09, calls 0x0A57, clears bit 0x09 and returns to the slot-ID scan. 0x0A57 remains a separate downstream operation; no 0x0DB7 payload is assigned DSP-register semantics here.
 
 Source/MASSFirmwareEndpointSlotProjection.h models this page chain, slot-ID walk, signature predicates, 8-bit base calculation, two-MUL arithmetic and +1 write using the writable P2-selected XDATA image. Tests cover a linked two-page example, all 256 possible status bytes, the 0x0F skip / 0xFF terminator, base offsets and the arithmetic floor. The projection stops on a page-chain cycle or a slot-ID list with no 0xFF terminator; this is a guard against malformed state, not a claim that firmware has the same guard.
+
+
+## 76. Byte-accurate slot service after 0x0D80 (0x0A57, 0x0AAF, 0x0AF3)
+
+The first part of 0x0A57 is now projected as a separate operation from the 0x0D0E scanner:
+
+- F0 receives slot byte +1; if slot byte +4 is nonzero, the code reads XDATA page 0x20 at offset 0x40+RAM[0x30] and compares it with slot byte +7.
+- On mismatch, 0x1848 is called with A=the XDATA byte, B=slot +4, R2=slot +1. The arithmetic result replaces F0, the helper's final B byte is retained, and internal bit 09 is set.
+- If slot +3 is nonzero, 0x0AAF derives R0 from (slot+2 AND 0x0C), multiplies the slot +3 byte by the retained B value, subtracts the product high byte from F0, reads slot +6, compares it with XDATA page:R0, optionally writes that byte to slot +6, then calls 0x1848 again.
+- Slot +2 bit 6 selects the 0x0AF3 path. That path selects one of four page offsets (0x35, 0x3D, 0x45, 0x4D), reads the adjacent three-byte state, performs the observed XCHD and two MUL AB transformations, and converges on 0x0B3F.
+- If bit 09 is set without the extended path, 0x0A9D prepares R2/R3/R4 from F0 and converges on 0x0B3F.
+- At 0x0B3F, slot status byte +0 bit 2 distinguishes the direct 0x0B5C page-0x80 read/modify/write route from the 0x0DB7 four-byte packet route. The projection returns these as different statuses and never labels the packet fields as SAM9407 registers.
+
+The MASS1848Result now preserves the B register left by the second MUL AB/XCH sequence. This matters because 0x0AAF reuses B immediately after the preceding 0x0D80 or 0x1848 call. The current projection covers the 0x0A57 gate, 0x0AAF byte arithmetic, 0x0AF3 slot-value transform and the 0x0B3F packet-vs-direct branch. The detailed 0x0B5C direct page-0x80 read/modify/write transaction and the later 0x0BD1 release path remain separate follow-up work.
