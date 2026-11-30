@@ -1932,7 +1932,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     memory.write(0x29u, 0x35u, 0xa0u);
     memory.write(0x29u, 0x34u, 0x12u);
     memory.write(0x29u, 0xfbu, 0x00u);
-    memory.write(0x09u, 0x2eu, 0x02u);
+    memory.write(0x09u, 0x90u, 0x02u);
     input.internalBit09 = false;
     input.internalBit0A = true;
     input.internalBitE4 = false;

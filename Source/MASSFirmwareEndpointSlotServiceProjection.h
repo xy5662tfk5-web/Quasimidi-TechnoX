@@ -502,8 +502,9 @@ private:
 
         result.postServiceVisited = true;
         if ((result.directByte4A & 0x80u) != 0u) {
-            // 0x0C11 reads the current P2 page at offset 0x2E and tests ACC.1.
-            if ((memory.read(input.ram2D, 0x2eu) & 0x02u) != 0u)
+            // MOV R1,0x2E loads the offset held in RAM[0x2E] (slotBase);
+            // MOVX then reads the current P2 page and tests ACC.1.
+            if ((memory.read(input.ram2D, input.slotBase) & 0x02u) != 0u)
                 result.internalBit07 = true;
             if (forcedEntry)
                 result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
