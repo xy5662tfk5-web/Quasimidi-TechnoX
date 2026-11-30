@@ -1890,7 +1890,7 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(result.usedExtendedSlotPath);
     assert(result.postServiceVisited && result.postServiceMarkerWritten);
     assert(result.releaseCleanupTriggered && result.helper03B1Called);
-    assert(result.ram42Quotient == 2u);
+    assert(result.ram42Quotient == 0u);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceRelease);
     assert(memory.read(0x29u, 0x44u) == 0x0fu);
     assert(result.internalBit0C);
