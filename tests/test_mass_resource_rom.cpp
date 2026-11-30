@@ -1677,6 +1677,8 @@ void testResourceSelectionRecordParser() {
 void testFirmwareResourceCommandPlanner() {
     MASSFirmwareCommandBoundaryState state{};
     state.ram2B = 0x40u;
+    state.ram2D = 0x35u;
+    state.ram2E = 0x90u;
     state.flag0A = false;
     state.flag0C = true;
     state.recordTail = {{0xd7u, 0xe8u, 0xf9u}};
@@ -1727,6 +1729,7 @@ void testFirmwareResourceCommandPlanner() {
     command.length = 7u;
     command.branchesToExtendedCommand = true;
     command.bytes = {{0x00u, 0x11u, 0x22u, 0x08u, 0xa1u, 0xb2u, 0xfdu}};
+    state.flag0A = false;
     state.flag08 = false;
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
     assert(plan.ready() && plan.packetCount == 1u);
@@ -1766,12 +1769,29 @@ void testFirmwareResourceCommandPlanner() {
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
     assert(plan.status == MASSFirmwarePacketPlanStatus::requiresPitchHandlerState);
 
+    // Ordinary 0x1C2B short route: consume four bytes, advance the descriptor
+    // cursor and complete this output-record stride without a hardware packet.
     command = {};
     command.kind = MASSResourceCommandKind::conditionalRecord;
+    command.opcode = 0x00u;
     command.length = 4u;
+    command.bytes = {{0x00u, 0x11u, 0x22u, 0x00u}};
+    state.flag0A = false;
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
-    assert(plan.status ==
-           MASSFirmwarePacketPlanStatus::requiresConditionalHandlerState);
+    assert(plan.status == MASSFirmwarePacketPlanStatus::streamAdvanceOnly);
+    assert(plan.packetCount == 0u && !plan.writesRecord);
+
+    // Flag 0x0A routes 0x1C2B to 0x1BEF: [0x38,R2,R3,R4] is written
+    // into the selected page at RAM[0x2E]. Byte +3 bit 3 is ignored here.
+    command.bytes[3] = 0xf8u;
+    state.flag0A = true;
+    plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
+    assert(plan.status == MASSFirmwarePacketPlanStatus::recordWriteReady);
+    assert(plan.packetCount == 0u && plan.writesRecord);
+    assert(plan.recordPage == 0x35u && plan.recordOffset == 0x90u);
+    assert((plan.recordBytes ==
+            std::array<std::uint8_t, 4>{{0x38u, 0x11u, 0x22u, 0xf8u}}));
+    state.flag0A = false;
 
     command = {};
     command.kind = MASSResourceCommandKind::marker;
@@ -2422,11 +2442,13 @@ void testActualIC51(const char* path) {
         {{75, 42, 66, 82}}  // flag 0x0A set
     }};
     std::array<std::array<std::size_t, 4>, 2> modulationBranchCounts{};
-    // Planner categories: ready, filler, stream-only, pitch-context,
-    // conditional-context, invalid. Every decoded factory command must land
-    // in one of the first five evidence-bounded categories.
-    std::array<std::array<std::size_t, 6>, 2> plannerStatusCounts{};
+    // Planner categories: packet, filler, stream-only, record-write,
+    // pitch-context, conditional-context, invalid.
+    std::array<std::array<std::size_t, 7>, 2> plannerStatusCounts{};
     std::array<std::size_t, 2> pitchParameterCommandCounts{};
+    std::array<std::size_t, 2> group0ShortAdvanceCounts{};
+    std::array<std::size_t, 2> group0ExtendedPacketCounts{};
+    std::array<std::size_t, 2> group0MarkerRecordCounts{};
     constexpr std::array<std::uint8_t, 7> note72ObservedGroup08{{
         0x08u, 0x20u, 0x18u, 0xa0u, 0xf6u, 0x00u, 0x00u
     }};
@@ -2480,6 +2502,26 @@ void testActualIC51(const char* path) {
                     }
                     const auto planned =
                         MASSFirmwareResourceCommandPlanner::plan(command, plannerState);
+
+                    if (command.kind == MASSResourceCommandKind::conditionalRecord) {
+                        if (flagIndex != 0u) {
+                            assert(planned.status == MASSFirmwarePacketPlanStatus::recordWriteReady);
+                            assert(planned.writesRecord && planned.packetCount == 0u);
+                            assert(planned.recordBytes[0] == 0x38u);
+                            assert(planned.recordPage == plannerState.ram2D);
+                            assert(planned.recordOffset == plannerState.ram2E);
+                            ++group0MarkerRecordCounts[flagIndex];
+                        } else if (command.branchesToExtendedCommand) {
+                            assert(planned.status == MASSFirmwarePacketPlanStatus::ready);
+                            assert(planned.packetCount == 1u);
+                            ++group0ExtendedPacketCounts[flagIndex];
+                        } else {
+                            assert(planned.status == MASSFirmwarePacketPlanStatus::streamAdvanceOnly);
+                            assert(planned.packetCount == 0u && !planned.writesRecord);
+                            ++group0ShortAdvanceCounts[flagIndex];
+                        }
+                    }
+
                     switch (planned.status) {
                         case MASSFirmwarePacketPlanStatus::ready:
                             assert(planned.packetCount >= 1u &&
@@ -2494,13 +2536,17 @@ void testActualIC51(const char* path) {
                             assert(planned.packetCount == 0u);
                             ++plannerStatusCounts[flagIndex][2];
                             break;
+                        case MASSFirmwarePacketPlanStatus::recordWriteReady:
+                            assert(planned.packetCount == 0u && planned.writesRecord);
+                            ++plannerStatusCounts[flagIndex][3];
+                            break;
                         case MASSFirmwarePacketPlanStatus::requiresPitchHandlerState:
                             assert(planned.packetCount == 0u);
-                            ++plannerStatusCounts[flagIndex][3];
+                            ++plannerStatusCounts[flagIndex][4];
                             break;
                         case MASSFirmwarePacketPlanStatus::requiresConditionalHandlerState:
                             assert(planned.packetCount == 0u);
-                            ++plannerStatusCounts[flagIndex][4];
+                            ++plannerStatusCounts[flagIndex][5];
                             break;
                         default:
                             assert(false && "decoded IC51 command was not classified by planner");
@@ -2541,26 +2587,36 @@ void testActualIC51(const char* path) {
         assert(endStates == expectedEndStates[bankNumber]);
     }
     assert(modulationBranchCounts == expectedModulationBranches);
+    // Exact totals across all 512 reference IC51 descriptors.
+    assert(group0ShortAdvanceCounts[0] == 1079u);
+    assert(group0ExtendedPacketCounts[0] == 553u);
+    assert(group0MarkerRecordCounts[1] == 1651u);
+    assert(group0ShortAdvanceCounts[1] == 0u);
+    assert(group0ExtendedPacketCounts[1] == 0u);
+    std::printf("IC51 group-00 routes: short=%zu extended=%zu flag0A-record=%zu\\n",
+                group0ShortAdvanceCounts[0], group0ExtendedPacketCounts[0],
+                group0MarkerRecordCounts[1]);
     std::printf(
         "IC51 exact Note72 group-08 stream matches: flag0A-clear=%zu flag0A-set=%zu\\n",
         exactNote72Group08Matches[0], exactNote72Group08Matches[1]);
     for (std::size_t flagIndex = 0; flagIndex < 2u; ++flagIndex) {
         assert(plannerStatusCounts[flagIndex][0] > 0u);
         assert(pitchParameterCommandCounts[flagIndex] > 0u);
-        assert(plannerStatusCounts[flagIndex][3] ==
-               pitchParameterCommandCounts[flagIndex]);
+        assert(plannerStatusCounts[flagIndex][4] == pitchParameterCommandCounts[flagIndex]);
         assert(plannerStatusCounts[flagIndex][5] == 0u);
+        assert(plannerStatusCounts[flagIndex][6] == 0u);
         std::printf(
-            "IC51 planner flag0A=%u: ready=%zu filler=%zu stream-only=%zu "
-            "pitch-context=%zu decoded-pitch=%zu conditional-context=%zu invalid=%zu\n",
+            "IC51 planner flag0A=%u: ready=%zu filler=%zu stream-only=%zu record-write=%zu "
+            "pitch-context=%zu decoded-pitch=%zu conditional-context=%zu invalid=%zu\\n",
             static_cast<unsigned>(flagIndex),
             plannerStatusCounts[flagIndex][0],
             plannerStatusCounts[flagIndex][1],
             plannerStatusCounts[flagIndex][2],
             plannerStatusCounts[flagIndex][3],
-            pitchParameterCommandCounts[flagIndex],
             plannerStatusCounts[flagIndex][4],
-            plannerStatusCounts[flagIndex][5]);
+            pitchParameterCommandCounts[flagIndex],
+            plannerStatusCounts[flagIndex][5],
+            plannerStatusCounts[flagIndex][6]);
     }
 }
 }

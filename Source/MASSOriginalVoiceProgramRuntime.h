@@ -207,11 +207,11 @@ public:
         return true;
     }
 
-    // Transactionally stage a firmware-classified command into a bounded
-    // per-voice transport queue. A command needing additional IC4 state, or
-    // one whose complete packet batch will not fit, remains at the cursor.
-    // Queued bytes remain raw 0x0DB7 transport packets; no DSP register
-    // interpretation is implied by this handoff.
+    // Transactionally stage a firmware-classified command. 0x0DB7 packets are
+    // copied into the bounded per-voice transport queue; record-only plans
+    // (currently the 0x1BEF [0x38,R2,R3,R4] write) are returned in stagedPlan
+    // for the caller to apply to the P2-selected XDATA page. Snapshot-dependent
+    // commands and packet batches that do not fit remain at the cursor.
     bool stageNextCommand(
         int voiceIndex, bool firmwareFlag0ASet,
         const MASSFirmwareCommandBoundaryState& state,
@@ -225,6 +225,7 @@ public:
             preview.status == MASSFirmwarePacketPlanStatus::ready ||
             preview.status == MASSFirmwarePacketPlanStatus::fillerSlotOnly ||
             preview.status == MASSFirmwarePacketPlanStatus::streamAdvanceOnly ||
+            preview.status == MASSFirmwarePacketPlanStatus::recordWriteReady ||
             preview.status == MASSFirmwarePacketPlanStatus::extendedBranchSuppressed;
         if (!terminal)
             return false;
@@ -366,6 +367,7 @@ public:
             case MASSFirmwarePacketPlanStatus::ready:
             case MASSFirmwarePacketPlanStatus::fillerSlotOnly:
             case MASSFirmwarePacketPlanStatus::streamAdvanceOnly:
+            case MASSFirmwarePacketPlanStatus::recordWriteReady:
             case MASSFirmwarePacketPlanStatus::extendedBranchSuppressed:
                 (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
                 break;

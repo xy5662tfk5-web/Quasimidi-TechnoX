@@ -16,6 +16,7 @@ enum class MASSFirmwarePacketPlanStatus : std::uint8_t {
     commandStreamExhausted,
     fillerSlotOnly,
     streamAdvanceOnly,
+    recordWriteReady,
     extendedBranchSuppressed,
     requiresPitchHandlerState,
     requiresConditionalHandlerState,
@@ -26,6 +27,11 @@ struct MASSFirmwareCommandBoundaryState {
     // RAM[0x2B] carries the firmware's current parameter/slot selector here.
     // Its physical DSP meaning is intentionally not assigned.
     std::uint8_t ram2B = 0;
+
+    // P2-selected XDATA page and current low-byte output-record offset
+    // used by the 0x1BEF marker-record path (RAM[0x2D] / RAM[0x2E]).
+    std::uint8_t ram2D = 0;
+    std::uint8_t ram2E = 0;
 
     // Firmware flag bits as observed at the command-handler boundary.
     bool flag08 = false;
@@ -57,6 +63,13 @@ struct MASSFirmwarePacketPlan {
     MASSFirmwarePacketPlanStatus status = MASSFirmwarePacketPlanStatus::invalidCommand;
     std::array<MASSFirmwarePlannedPacket, 3> packets{};
     std::uint8_t packetCount = 0;
+
+    // 0x1BEF writes a marker-prefixed memory record, not a 0x0DB7 packet.
+    bool writesRecord = false;
+    std::uint8_t recordPage = 0;
+    std::uint8_t recordOffset = 0;
+    std::array<std::uint8_t, 4> recordBytes{};
+
     bool finalInternalBit0C = false;
 
     bool ready() const noexcept {
@@ -79,13 +92,41 @@ public:
 
         switch (command.kind) {
             case MASSResourceCommandKind::conditionalRecord: {
+                if ((command.opcode & 0x38u) != 0x00u)
+                    return result;
+
                 if (!command.branchesToExtendedCommand) {
-                    if (command.length != 4u || (command.opcode & 0x38u) != 0x00u)
+                    if (command.length != 4u)
                         return result;
-                    result.status =
-                        MASSFirmwarePacketPlanStatus::requiresConditionalHandlerState;
+
+                    if (state.flag0A) {
+                        // IC4 0x1C2B takes the flag-0x0A edge to 0x1BEF.
+                        // It writes [0x38,R2,R3,R4] into the current output
+                        // record at XDATA page RAM[0x2D], offset RAM[0x2E].
+                        // Byte +3 bit 3 does not select 0x224C on this edge.
+                        result.writesRecord = true;
+                        result.recordPage = state.ram2D;
+                        result.recordOffset = state.ram2E;
+                        result.recordBytes = {{
+                            0x38u, command.bytes[1], command.bytes[2], command.bytes[3]
+                        }};
+                        result.status = MASSFirmwarePacketPlanStatus::recordWriteReady;
+                        return result;
+                    }
+
+                    // Ordinary 0x1C2B short path: byte +3 bit 3 is clear,
+                    // the descriptor cursor advances, and no 0x0DB7 packet
+                    // is emitted before the common 0x19C2 record stride.
+                    if ((command.bytes[3] & 0x08u) != 0u)
+                        return result;
+                    result.status = MASSFirmwarePacketPlanStatus::streamAdvanceOnly;
                     return result;
                 }
+
+                if (state.flag0A || command.length != 7u ||
+                    (command.bytes[3] & 0x08u) == 0u)
+                    return result;
+
                 if (state.flag08) {
                     result.status =
                         MASSFirmwarePacketPlanStatus::extendedBranchSuppressed;
