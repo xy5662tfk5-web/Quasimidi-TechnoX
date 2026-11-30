@@ -362,3 +362,12 @@ if (BUILD_TESTING)
             "\${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ic51_resource_catalog_export.py"
     )
 endif()
+
+
+# Join factory Performance SysEx Part records to firmware-derived IC51 program descriptors.
+if (BUILD_TESTING)
+    add_test(NAME technox_performance_ic51_crossref_tests
+        COMMAND \${Python3_EXECUTABLE}
+            "\${CMAKE_CURRENT_SOURCE_DIR}/tests/test_technox_performance_ic51_crossref.py"
+    )
+endif()

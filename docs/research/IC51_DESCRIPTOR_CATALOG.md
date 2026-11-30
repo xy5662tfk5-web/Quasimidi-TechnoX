@@ -37,3 +37,16 @@ This overlap is structural evidence only. It does not prove the copied blocks ar
 - No command stream is truncated under either tested flag-0x0A variant.
 
 The exporter does not decode PCM/ADPCM, infer sample rate, signedness, loop points, key zones or physical waveform addresses. Those require the external sound device's memory map/codec or validated real-hardware captures.
+
+
+## Factory Performance cross-reference
+
+The companion tool \`tools/export_technox_performance_ic51_crossref.py\` joins the 300-frame \`3140.syx\` factory dump (50 Performance records, four Part blocks each) to the IC51 pointer/descriptor catalog:
+
+\`\`\`bash
+python3 tools/export_technox_performance_ic51_crossref.py --output /tmp/technox-performance-ic51.json
+\`\`\`
+
+The validated join produces 200 Part assignments and 76 unique Bank/Program pairs. The factory set uses A: 20, B: 28, C: 25, D: 3 unique programs. Each Part retains its raw 32-byte SysEx frame and adds its IC51 descriptor address, command-stream pointer and both flag-0x0A stream variants. This remains a control/resource cross-reference, not an audio or PCM decode.
+
+The first Performance, \`ArpPad\`, resolves to C/10, B/93, A/0 and A/0. The descriptor/stream pairs are 0x464D/0x0153, 0x931D/0x0051 and 0x24D4/0x0030 (the final A/0 assignment reuses the same resource).
