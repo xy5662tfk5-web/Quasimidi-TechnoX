@@ -157,6 +157,22 @@ public:
     }
 
     static constexpr std::size_t kMaximumFirmwarePeripheralEvents = 2048u;
+    static constexpr std::size_t kMaximumFirmwareCommandPackets = 2048u;
+
+    std::uint64_t firmwareCommandPacketCount() const noexcept {
+        return firmwareCommandPacketCount_;
+    }
+
+    const MASSFirmwareHostCommandPacket* firmwareCommandPacketAt(
+        std::uint64_t sequence) const noexcept {
+        if (sequence >= firmwareCommandPacketCount_ ||
+            firmwareCommandPacketCount_ - sequence >
+                kMaximumFirmwareCommandPackets)
+            return nullptr;
+        const auto& packet = firmwareCommandPackets_[
+            static_cast<std::size_t>(sequence % kMaximumFirmwareCommandPackets)];
+        return packet.sequence == sequence ? &packet.packet : nullptr;
+    }
 
     std::uint64_t firmwarePeripheralEventCount() const noexcept {
         return firmwarePeripheralEventCount_;
@@ -194,6 +210,18 @@ public:
         recordFirmwarePeripheralEvent(
             MASSFirmwarePeripheralEventKind::hostRegisterWrite,
             context, registerIndex, value, true);
+    }
+
+    // Preserve the complete IC4 transaction atomically. The packet is still
+    // opaque transport data, not a decoded SAM9407 or other DSP command.
+    void writeFirmwareHostCommandPacket(
+        const MASSFirmwareHostCommandPacket& packet) noexcept override {
+        const auto sequence = firmwareCommandPacketCount_;
+        auto& destination = firmwareCommandPackets_[
+            static_cast<std::size_t>(sequence % kMaximumFirmwareCommandPackets)];
+        destination.sequence = sequence;
+        destination.packet = packet;
+        ++firmwareCommandPacketCount_;
     }
 
     bool tryReadFirmwareFF10DataPort(
@@ -444,6 +472,11 @@ private:
         ++firmwarePeripheralEventCount_;
     }
 
+    struct FirmwareCommandPacketRecord {
+        std::uint64_t sequence = 0;
+        MASSFirmwareHostCommandPacket packet{};
+    };
+
     struct SampleLayerState {
         bool active = false;
         bool released = false;
@@ -466,6 +499,9 @@ private:
     std::array<MASSFirmwarePeripheralEvent, kMaximumFirmwarePeripheralEvents>
         firmwarePeripheralEvents_{};
     std::uint64_t firmwarePeripheralEventCount_ = 0;
+    std::array<FirmwareCommandPacketRecord, kMaximumFirmwareCommandPackets>
+        firmwareCommandPackets_{};
+    std::uint64_t firmwareCommandPacketCount_ = 0;
     std::array<VoiceState, VoiceManager::kVoiceCount> voices_{};
     MASSOriginalVoiceProgramRuntime programRuntime_{};
     const MASSWaveformMemoryView* waveformMemory_ = nullptr;
