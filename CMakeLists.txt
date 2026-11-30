@@ -352,3 +352,13 @@ if (BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/technox_IC51_nm27c010_v105.bin"
     )
 endif()
+
+
+# Export and regression-test the firmware-derived IC51 resource catalog.
+# The catalog inventories descriptors/command streams; it intentionally does not decode PCM.
+if (BUILD_TESTING)
+    add_test(NAME technox_ic51_resource_catalog_export_tests
+        COMMAND \${Python3_EXECUTABLE}
+            "\${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ic51_resource_catalog_export.py"
+    )
+endif()
