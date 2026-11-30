@@ -10,10 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from generate_synthetic_technox_bank import (
     EXPECTED_ASSIGNMENTS,
+    DEFAULT_SUSTAIN_CYCLES,
     SyntheticBankError,
     build_synthetic_bank,
+    family_for,
+    load_catalog,
     parse_factory_assignments,
     read_sys_ex,
+    synthesize_pcm,
 )
 
 
@@ -69,6 +73,31 @@ class SyntheticTechnoxBankTests(unittest.TestCase):
             self.assertEqual(len(identities), 76)
             self.assertEqual(len(sample_hashes), 76)
             self.assertTrue((output / "README.txt").exists())
+
+    def test_default_sustain_loop_is_long_and_spectrally_evolving(self):
+        self.assertEqual(DEFAULT_SUSTAIN_CYCLES, 1024)
+        pcm, loop_mode, loop_start, loop_end = synthesize_pcm(
+            0, 0, "303 Lead", 22050, DEFAULT_SUSTAIN_CYCLES
+        )
+        self.assertEqual(loop_mode, "forward")
+        loop_frames = loop_end - loop_start
+        self.assertGreater(loop_frames / 22050.0, 3.8)
+        self.assertLess(loop_frames / 22050.0, 4.1)
+
+        window = 2048
+        first = pcm[loop_start:loop_start + window]
+        quarter = pcm[loop_start + loop_frames // 4:
+                      loop_start + loop_frames // 4 + window]
+        self.assertEqual(len(first), window)
+        self.assertEqual(len(quarter), window)
+        self.assertNotEqual(first, quarter)
+
+    def test_factory_bank_names_cover_distinct_synthesis_families(self):
+        sysex = read_sys_ex(ROOT / "technox_3140_factory_performances.syx.gz")
+        pairs, _, _ = parse_factory_assignments(sysex)
+        catalog = load_catalog(ROOT / "data" / "technox_ins.json")
+        families = {family_for(catalog[pair]) for pair in pairs}
+        self.assertGreaterEqual(len(families), 6)
 
     def test_rejects_incomplete_sysex(self):
         with self.assertRaisesRegex(SyntheticBankError, "expected 300 factory frames"):
