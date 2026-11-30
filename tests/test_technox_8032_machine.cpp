@@ -253,6 +253,9 @@ int main(int argc, char** argv) {
     assert(bridgeMachine->xdataByteForTesting(0xc123u) == 0x76u);
     bridgeMachine->writeInternal(0xb0u, 0xfbu);
     bridgeMachine->writeInternal(0x8eu, 0x02u);
+    bridgeMachine->writeExternal(0xff10u, 0x73u);
+    assert(bridgeMachine->xdataByteForTesting(0xff10u) == 0x73u);
+    assert(bridgeMachine->readExternal(0xff10u) == 0x73u);
 
     constexpr std::array<std::uint8_t, 4> expectedBridgeRegisterWrites{{
         0x2au, 0x12u, 0x34u, 0x56u
