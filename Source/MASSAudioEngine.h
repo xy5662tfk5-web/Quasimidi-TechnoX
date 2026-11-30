@@ -412,6 +412,7 @@ private:
 struct MASSFirmwareHostBusContext {
     std::uint16_t instructionPC = 0;
     std::uint64_t machineCycle = 0;
+    std::uint64_t eventSequence = 0;
     std::uint8_t deviceIndex = 0;
     std::uint8_t port2 = 0xffu;
     std::uint8_t port3 = 0xffu;
@@ -428,6 +429,8 @@ struct MASSFirmwareHostCommandPacket {
     std::uint16_t instructionPC = 0;
     std::uint16_t returnPC = 0;
     std::uint64_t machineCycle = 0;
+    // Completion event ID; individual byte IDs remain in byteContext.
+    std::uint64_t eventSequence = 0;
     std::uint8_t deviceIndex = 0;
     std::uint8_t port2 = 0xffu;
     std::uint8_t port3 = 0xffu;
