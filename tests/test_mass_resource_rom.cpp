@@ -1268,6 +1268,23 @@ void testOriginalVoiceProgramRuntime(
                     ? &normal->stream.commands[1] : nullptr));
         runtime.rewindCommandStream(4, false);
     }
+    // The packet planner must also retain commands whose handler
+    // requires a richer IC4 boundary snapshot. A retry with the same
+    // incomplete state must not silently skip that resource record.
+    runtime.rewindCommandStream(4, false);
+    const auto packetPreview = runtime.previewNextCommand(
+        4, false, MASSFirmwareCommandBoundaryState{});
+    if (packetPreview.status ==
+            MASSFirmwarePacketPlanStatus::requiresPitchHandlerState ||
+        packetPreview.status ==
+            MASSFirmwarePacketPlanStatus::requiresConditionalHandlerState) {
+        const auto deferredPacket = runtime.planNextCommand(
+            4, false, MASSFirmwareCommandBoundaryState{});
+        assert(deferredPacket.status == packetPreview.status);
+        assert(runtime.commandCursor(4, false) == 0u);
+    }
+    runtime.rewindCommandStream(4, false);
+
     assert(runtime.peekNextCommand(-1, false) == nullptr);
     assert(!runtime.advanceCommand(-1, false));
 
