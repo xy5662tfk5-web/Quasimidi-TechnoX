@@ -1356,6 +1356,35 @@ public:
     }
 };
 
+struct MASS0E21ControlIndexResult {
+    std::uint8_t controlByte = 0;
+    std::uint8_t indexByte = 0;
+    std::array<MASS0DCEBusOperation, 2> operations{};
+    std::uint8_t operationCount = 0;
+};
+
+// Exact two-write helper at 0x0E21. It does not toggle internal bit 0x0C:
+// the current phase chooses 0xC0 or 0x40 at page-0x80 offset 3, followed by
+// R2 at offset 0. Callers own selecting A0=0x80 and restoring their P2 page.
+class MASS0E21ControlIndexWriter {
+public:
+    static MASS0E21ControlIndexResult build(
+        bool currentInternalBit0C,
+        std::uint8_t r2) noexcept {
+        MASS0E21ControlIndexResult result{};
+        result.controlByte = currentInternalBit0C ? 0xc0u : 0x40u;
+        result.indexByte = r2;
+        result.operations[0] = {
+            MASS0DCEBusOperationKind::write, 0x03u, result.controlByte
+        };
+        result.operations[1] = {
+            MASS0DCEBusOperationKind::write, 0x00u, r2
+        };
+        result.operationCount = 2u;
+        return result;
+    }
+};
+
 struct MASS1EDDCommandPacket {
     std::array<std::uint8_t, 4> bytes{};
 };

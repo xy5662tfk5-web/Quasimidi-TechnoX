@@ -139,6 +139,28 @@ void testMASS1EDDRecordRouteDecoder() {
     assert(packet.setsInternalBit0C);
 }
 
+void testMASS0E21ControlIndexWriter() {
+    auto result = MASS0E21ControlIndexWriter::build(false, 0x2au);
+    assert(result.controlByte == 0x40u);
+    assert(result.indexByte == 0x2au);
+    assert(result.operationCount == 2u);
+    assert(result.operations[0].kind == MASS0DCEBusOperationKind::write);
+    assert(result.operations[0].offset == 0x03u);
+    assert(result.operations[0].value == 0x40u);
+    assert(result.operations[1].kind == MASS0DCEBusOperationKind::write);
+    assert(result.operations[1].offset == 0x00u);
+    assert(result.operations[1].value == 0x2au);
+
+    result = MASS0E21ControlIndexWriter::build(true, 0xffu);
+    assert(result.controlByte == 0xc0u);
+    assert(result.indexByte == 0xffu);
+    assert(result.operationCount == 2u);
+    assert(result.operations[0].offset == 0x03u);
+    assert(result.operations[0].value == 0xc0u);
+    assert(result.operations[1].offset == 0x00u);
+    assert(result.operations[1].value == 0xffu);
+}
+
 void testMASS0DCEExchangeDecoder() {
     const std::array<std::uint8_t, 3> packetReadback{{0x22u, 0x33u, 0x84u}};
     auto result = MASS0DCEExchangeDecoder::decode(
@@ -3206,6 +3228,7 @@ int main(int argc, char** argv) {
     testMASSPitchSlotGuardProjection();
     testMASS1EDDRecordRouteDecoder();
     testMASS0DCEExchangeDecoder();
+    testMASS0E21ControlIndexWriter();
     testMASS2301ExternalTransferProjection();
     testMASS0DB7PacketBuilder();
     testMASS1EDDRecordPacketSequenceBuilder();

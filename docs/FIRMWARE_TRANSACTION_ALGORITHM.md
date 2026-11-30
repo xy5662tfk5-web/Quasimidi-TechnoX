@@ -828,11 +828,11 @@ The helper at 0x0DCE does not simply send another packet. It compares ACC.7 of i
 - If R4.7=1 while bit 0x0C=0, it sets bit 0x0C and writes 0xC0 to XDATA offset 3.
 - If the two states already agree, it skips this control write.
 
-After the optional offset-3 write, it reads XDATA offset 4, then reads offsets 0, 1, 2, and 3 into R5, R2, R3, and R4 respectively, and returns.
+When the phase differs, the helper writes offset 3 and then performs one pre-packet read from offset 2. It then always writes the caller's R5 to offset 0, followed by reads of offsets 1, 2, and 3 into R2, R3, and R4. There is no read from offset 4 in this instruction sequence, and R5 is not read back: it remains the caller-supplied value.
 
-The companion sequence therefore uses the fourth packet byte's bit 7 as a phase/state selector. 0x0DB7 writes the packet with bit 6 cleared and mirrors bit 7 into internal bit 0x0C; 0x0DCE conditionally changes the offset-3 control value between 0x40 and 0xC0 when the requested phase differs, then reads the four packet bytes back.
+The companion sequence therefore uses the fourth packet byte's bit 7 as a phase/state selector. 0x0DB7 writes the packet with bit 6 cleared and mirrors bit 7 into internal bit 0x0C; 0x0DCE conditionally changes the offset-3 control value between 0x40 and 0xC0 when the requested phase differs, performs the pre-packet offset-2 read, and then refreshes R2/R3/R4 from offsets 1/2/3.
 
-This is substantially stronger evidence for a stateful external protocol than a bare four-byte memory write. It suggests a toggle/phase-controlled interface with a control strobe at offset 3 and a status read at offset 4. It still does not prove whether the receiving device is a sound generator, a register bridge, or another controller; nor does it establish that the offset-4 read is an acknowledgement without board/bus evidence.
+This is substantially stronger evidence for a stateful external protocol than a bare four-byte memory write. It establishes a toggle/phase-controlled sequence with a control strobe at offset 3 and a pre-packet read from offset 2. It does not prove whether that read is an acknowledgement or identify the receiving device as a sound generator, register bridge, or another controller.
 
 The direct reachable call sites to 0x0DCE are 0x0E08, 0x10F0, 0x26FD, 0x271C, 0x279D, and 0x27BF. The exact complete caller set should be regenerated after the next CFG pass; this list is not treated as exhaustive.
 
@@ -2610,3 +2610,15 @@ The final 0x1EDD output stage is now represented as a separate projection, with 
 - The arm always emits [RAM[0x2B],R5,R6,R7] and [RAM[0x2B]-1,R2,R3,R4] as direct writes to 0x8000..0x8003.
 
 Regression tests exercise both arms, the optional first transaction, byte wrapping at the record-offset arithmetic boundary through the shared XDATA page model, phase-bit changes, and exact packet contents. This documents and emulates firmware-visible byte transactions only: the receiver IC and meanings of the packet fields remain unverified.
+
+
+## 34. The 0x0E21 control/index preamble
+
+The helper at 0x0E21 is a fixed two-write sequence, separate from the phase-transition behavior of 0x0DCE:
+
+1. It tests the current internal bit 0x0C without changing it.
+2. It writes 0xC0 to page-0x80 offset 3 when bit 0x0C is set, otherwise 0x40.
+3. It writes the caller's R2 value to page-0x80 offset 0.
+4. It returns.
+
+The helper does not read status, toggle the phase latch, or send the remaining two packet bytes. Callers select A0=0x80 before invoking it and are responsible for restoring their prior page. The model records exactly two writes and leaves the phase state unchanged. The call sites at 0x0E59 and 0x0E87 use it as a setup step before subsequent 0x0DB7 packet writes; their higher-level semantic meaning remains under investigation.
