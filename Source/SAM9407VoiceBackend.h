@@ -180,10 +180,10 @@ public:
         const MASSFirmwareHostBusContext& context,
         std::uint8_t registerIndex,
         std::uint8_t& value) noexcept override {
-        value = 0xffu;
+        (void) value; // Preserve the caller's fallback byte on declined reads.
         recordFirmwarePeripheralEvent(
             MASSFirmwarePeripheralEventKind::hostRegisterRead,
-            context, registerIndex, value, false);
+            context, registerIndex, 0xffu, false);
         return false;
     }
 
@@ -199,10 +199,10 @@ public:
     bool tryReadFirmwareFF10DataPort(
         const MASSFirmwareHostBusContext& context,
         std::uint8_t& value) noexcept override {
-        value = 0xffu;
+        (void) value; // Preserve mode-dependent FF10/open-bus fallback.
         recordFirmwarePeripheralEvent(
             MASSFirmwarePeripheralEventKind::ff10Read,
-            context, 0xff10u, value, false);
+            context, 0xff10u, 0xffu, false);
         return false;
     }
 
@@ -218,10 +218,10 @@ public:
         const MASSFirmwareHostBusContext& context,
         std::uint16_t address,
         std::uint8_t& value) noexcept override {
-        value = 0xffu;
+        (void) value; // The 8032 machine owns XDATA fallback when we decline.
         recordFirmwarePeripheralEvent(
             MASSFirmwarePeripheralEventKind::externalMemoryRead,
-            context, address, value, false);
+            context, address, 0xffu, false);
         return false;
     }
 
