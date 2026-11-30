@@ -68,7 +68,15 @@ The other route derives R2/R3/R4/R5/R6/R7 from the current slot and handler stat
 
 The optional packet is gated by bit 0x0A; the remaining two writes are the ordinary multi-packet route. They all use the same 0x8000 four-byte aperture but are distinct context-dependent commands. No physical DSP register meaning is assigned to their command bytes.
 
-The regression captures the Note 72 route at PC 0x210F and verifies the prepared registers used by that short-packet branch. The static disassembly and firmware path together establish the branch condition and both output shapes; a future differential case should exercise ACC.2 set and pin all three packet variants against a separately recorded runtime trace.
+The regression captures the Note 72 route at PC 0x210F and verifies the prepared registers used by that short-packet branch. The same test now includes a separate controlled ACC.2-set rerun:
+
+- It sends the same Note 72 through the emulated ACIA after its Note Off.
+- Immediately before executing the original instruction at PC 0x2092, the test ORs ACC.2 into the accumulator for that one branch only. The preceding 0x2091 MOVX and all original ROM instructions still execute.
+- The unmodified `JNB ACC.2,0x210F` falls through to PC 0x2095, and execution reaches the multi-packet writer region 0x20CC–0x210B.
+- The captured run executes 4,438,897 instructions and assembles 550 four-byte transactions total. Two transactions have their final register write in the 0x20CC–0x210B multi-packet writer region; the byte-context cycle stamps are monotonic within each packet.
+- Relative to the normal 549-packet Note 72 pass, this is the expected one-packet increase from replacing one short packet with two ordinary multi-packet writes. No optional bit-0x0A prelude is emitted in this particular captured branch.
+
+This is a synthetic branch-condition intervention, not evidence that a physical TechnoX naturally presents ACC.2=1 for Note 72. It proves that the original firmware's alternate branch executes and assembles the expected two ordinary packet transactions when its condition is set. The optional bit-0x0A packet remains a separate conditional case and is not inferred from this run. The packet bytes remain raw; no physical DSP register semantics are assigned.
 
 ## 3. Current integration boundary
 
@@ -79,7 +87,7 @@ The regression captures the Note 72 route at PC 0x210F and verifies the prepared
 
 ## 4. Next engineering actions
 
-1. Extend the runtime regression with a matching ACC.2-set stimulus and assert its optional/ordinary packet groups separately.
+1. Add a separate controlled test for the optional bit-0x0A prelude packet without conflating it with the two ordinary ACC.2-set packets.
 2. Correlate the producer callers of 0x02D1 with the real event/Part types so the indexed curve table can be assigned a semantic name only where supported.
 3. Keep the 0x2018/0x2019 result and the 0x1E4B slot guard as separate stages in the code API.
 4. Continue hardware identification and pin-level host-bus mapping before implementing a SAM9407 host or DSP emulator.
