@@ -221,15 +221,26 @@ public:
             preview.status == MASSFirmwarePacketPlanStatus::extendedBranchSuppressed;
         if (!terminal)
             return false;
-        if (preview.packetCount > kMaximumQueuedPackets - queue.count)
-            return false;
-        if (!advanceCommand(voiceIndex, firmwareFlag0ASet))
+        // Reserve and copy the complete batch first. No cursor movement is
+        // visible until every packet has a queue slot. The queue is private to
+        // this runtime, so the reservation cannot be interleaved by a consumer.
+        if (queue.count > kMaximumQueuedPackets ||
+            preview.packetCount > kMaximumQueuedPackets - queue.count)
             return false;
 
+        const auto previousCount = queue.count;
         for (std::size_t i = 0; i < preview.packetCount; ++i) {
             const auto tail = (queue.head + queue.count) % kMaximumQueuedPackets;
             queue.packets[tail] = preview.packets[i];
             ++queue.count;
+        }
+
+        // Commit the IC51 cursor last. If the binding became invalid between
+        // preview and commit, roll back the reserved queue slots and retain the
+        // command for a later retry.
+        if (!advanceCommand(voiceIndex, firmwareFlag0ASet)) {
+            queue.count = previousCount;
+            return false;
         }
         stagedPlan = preview;
         return true;
