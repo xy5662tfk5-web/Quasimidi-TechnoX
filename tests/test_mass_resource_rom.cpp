@@ -1827,6 +1827,44 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite);
     assert(result.page80DirectPath && !result.packetReady);
+
+    // Slot status byte +0 bit 2 selects 0x0B5C. Exercise the actual
+    // page-0x80 read/modify/write sequence and the phase-bit transition.
+    memory.clear(0u);
+    memory.write(0x29u, 0x90u, 0x04u);
+    memory.write(0x29u, 0x91u, 0x11u);
+    memory.write(0x29u, 0x92u, 0x00u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x80u, 0x02u, 0x00u);
+    memory.write(0x80u, 0x03u, 0x00u);
+    input.ram2B = 0x42u;
+    input.internalBit09 = true;
+    input.internalBit0D = true;
+    input.internalBit0C = false;
+    input.internalBitE4 = true;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite);
+    assert(result.page80DirectPath && !result.packetReady);
+    assert(result.internalBit0C);
+    assert(result.page80WriteCount == 6u);
+    assert(result.page80Writes[0].offset == 0x03u &&
+           result.page80Writes[0].value == 0xc0u);
+    assert(result.page80Writes[1].offset == 0x00u &&
+           result.page80Writes[1].value == 0x41u);
+    assert(result.page80Writes[2].offset == 0x00u &&
+           result.page80Writes[2].value == 0x42u);
+    assert(result.page80Writes[3].offset == 0x01u &&
+           result.page80Writes[3].value == 0xe0u);
+    assert(result.page80Writes[4].offset == 0x02u &&
+           result.page80Writes[4].value == 0x11u);
+    assert(result.page80Writes[5].offset == 0x03u &&
+           result.page80Writes[5].value == 0x91u);
+    assert(memory.read(0x80u, 0x00u) == 0x42u);
+    assert(memory.read(0x80u, 0x01u) == 0xe0u);
+    assert(memory.read(0x80u, 0x02u) == 0x11u);
+    assert(memory.read(0x80u, 0x03u) == 0x91u);
+
 }
 
 void testMASSFirmwareEndpointSlotProjection() {

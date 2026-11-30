@@ -31,11 +31,18 @@ struct MASSFirmwareEndpointSlotServiceInput {
     std::uint8_t bRegister = 0;
 
     bool internalBit09 = false;
+    bool internalBit0C = false;
     bool internalBit0D = false;
     bool internalBit0A = false;
+    bool internalBitE4 = false;
     std::uint8_t directByte03 = 0;
     std::uint8_t directByte04 = 0;
     std::uint8_t slotIdentifierByteOffset = 0x44u;
+};
+
+struct MASSFirmwareEndpointPage80Write {
+    std::uint8_t offset = 0;
+    std::uint8_t value = 0;
 };
 
 struct MASSFirmwareEndpointSlotServiceResult {
@@ -64,6 +71,11 @@ struct MASSFirmwareEndpointSlotServiceResult {
     bool usedExtendedSlotPath = false;
     bool page80DirectPath = false;
     bool packetReady = false;
+    bool internalBit0C = false;
+    std::uint8_t page80R6 = 0;
+    std::uint8_t page80R7 = 0;
+    std::array<MASSFirmwareEndpointPage80Write, 6> page80Writes{};
+    std::uint8_t page80WriteCount = 0;
 
     MASS1848Result last1848{};
     MASS0DB7PacketResult packet{};
@@ -80,6 +92,7 @@ public:
         result.f0 = memory.read(input.page, add(input.slotBase, 1u));
         result.bRegister = input.bRegister;
         result.internalBit09 = input.internalBit09;
+        result.internalBit0C = input.internalBit0C;
         result.directByte03 = input.directByte03;
         result.directByte04 = input.directByte04;
 
@@ -260,6 +273,100 @@ private:
         return preparePacketOrDirect(memory, input, result, true);
     }
 
+
+    static void writePage80(
+        MASSFirmwareXDataPageMemory& memory,
+        MASSFirmwareEndpointSlotServiceResult& result,
+        std::uint8_t offset,
+        std::uint8_t value) noexcept {
+        memory.write(0x80u, offset, value);
+        if (result.page80WriteCount < result.page80Writes.size()) {
+            result.page80Writes[result.page80WriteCount++] = {offset, value};
+        }
+    }
+
+    static MASSFirmwareEndpointSlotServiceResult executePage80Direct(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result) noexcept {
+        // 0x0B5C..0x0B76 phase/control preamble:
+        // bit0D=1 and bit0C=0 writes C0 to 0x8003 and sets bit0C;
+        // bit0D=0 and bit0C=1 writes 40 to 0x8003 and clears bit0C.
+        if (input.internalBit0D && !result.internalBit0C) {
+            result.internalBit0C = true;
+            writePage80(memory, result, 0x03u, 0xc0u);
+        } else if (!input.internalBit0D && result.internalBit0C) {
+            result.internalBit0C = false;
+            writePage80(memory, result, 0x03u, 0x40u);
+        }
+
+        // 0x0B77 first writes RAM[0x2B]-1 to 0x8000, then later replaces it.
+        writePage80(memory, result, 0x00u,
+                    static_cast<std::uint8_t>(input.ram2B - 1u));
+
+        // 0x0B7F..0x0B8D read 0x8002/0x8003 as a signed two-byte adjustment.
+        const auto page80Byte2 = memory.read(0x80u, 0x02u);
+        const auto negated2 = static_cast<std::uint16_t>(
+            static_cast<std::uint8_t>(~page80Byte2)) + 1u;
+        auto r6 = static_cast<std::uint8_t>(negated2);
+        const bool carryFromNegate2 = negated2 > 0xffu;
+
+        const auto page80Byte3 = memory.read(0x80u, 0x03u);
+        const auto addend3 = static_cast<std::uint16_t>(
+            static_cast<std::uint8_t>(~page80Byte3)) +
+            (carryFromNegate2 ? 1u : 0u);
+        auto r7 = static_cast<std::uint8_t>(addend3) & 0x07u;
+
+        // 0x0B8E..0x0B95 add the computed three-byte value to R3:R4.
+        const auto sum6 = static_cast<unsigned>(r6) + result.r3;
+        r6 = static_cast<std::uint8_t>(sum6);
+        const auto sum7 = static_cast<unsigned>(r7) + result.r4 +
+                          (sum6 > 0xffu ? 1u : 0u);
+        r7 = static_cast<std::uint8_t>(sum7) & 0x07u;
+
+        // 0x0B96..0x0BA1 retains a nonzero R6 low-six-bit contribution.
+        if (((r6 & 0xc0u) | r7) == 0u && (r6 & 0x3fu) != 0u)
+            r6 = 0x40u;
+        result.page80R6 = r6;
+        result.page80R7 = r7;
+
+        // 0x0BA3..0x0BA7 writes RAM[0x2B] to the command index.
+        writePage80(memory, result, 0x00u, input.ram2B);
+
+        // 0x0BA8..0x0BBB forms offset 1. E4 gates the E0 bias and the
+        // carry which is consumed by the following RLC of R3.
+        auto offset1 = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(r6) << 2u) & 0x03u);
+        const auto r7Contribution = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(r7) << 2u) & 0x1cu);
+        offset1 = static_cast<std::uint8_t>(offset1 + r7Contribution);
+        bool carryToRlc = false;
+        if (input.internalBitE4) {
+            const auto biased = static_cast<unsigned>(offset1) + 0xe0u;
+            offset1 = static_cast<std::uint8_t>(biased);
+            carryToRlc = true;
+        }
+        writePage80(memory, result, 0x01u, offset1);
+
+        // 0x0BBD..0x0BC2 performs RLC R3; ANL #FD; then writes offset 2.
+        const auto carryFromR3 = (result.r3 & 0x80u) != 0u;
+        const auto offset2 = static_cast<std::uint8_t>(
+            ((static_cast<unsigned>(result.r3) << 1u) |
+             (carryToRlc ? 1u : 0u)) & 0xfdu);
+        writePage80(memory, result, 0x02u, offset2);
+
+        // 0x0BC3..0x0BCD performs RLC R4, conditionally sets ACC.7,
+        // clears ACC.6, and writes the fourth byte.
+        auto offset3 = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(result.r4) << 1u) |
+            (carryFromR3 ? 1u : 0u));
+        if (input.internalBit0D)
+            offset3 = static_cast<std::uint8_t>(offset3 | 0x80u);
+        offset3 = static_cast<std::uint8_t>(offset3 & 0xbfu);
+        writePage80(memory, result, 0x03u, offset3);
+        return result;
+    }
+
     static MASSFirmwareEndpointSlotServiceResult preparePacketOrDirect(
         MASSFirmwareXDataPageMemory& memory,
         const MASSFirmwareEndpointSlotServiceInput& input,
@@ -271,7 +378,7 @@ private:
             result.status = MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite;
             result.page80DirectPath = true;
             result.packetReady = false;
-            return result;
+            return executePage80Direct(memory, input, result);
         }
 
         // 0x0B45..0x0B53 builds the 0x0DB7 tuple. R4 low three bits are
