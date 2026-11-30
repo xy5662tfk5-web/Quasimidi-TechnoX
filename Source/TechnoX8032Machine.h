@@ -2054,6 +2054,11 @@ public:
             const auto index = static_cast<std::size_t>(address - 0x8000u);
             const auto instructionPC = static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
             commandPort_[index] = value;
+            // Register-3 phase strobes are standalone 0x0DCE/0x0E21
+            // handshake writes, never the final byte of a 0x0DB7 packet.
+            const bool handshakeStrobe =
+                index == static_cast<std::size_t>(ExternalAudioRegister::register3) &&
+                (value == 0x40u || value == 0xc0u);
             if (index == static_cast<std::size_t>(ExternalAudioRegister::register0)) {
                 // IC4 writes this register before the following register accesses.
                 // Preserve the observed ordering without assigning semantics.
@@ -2063,9 +2068,6 @@ public:
                 // device index, matching the firmware's R2/R3/R4 readback.
                 // 0x40/0xC0 writes to register 3 are handshake strobes from
                 // helpers 0x0DCE/0x0E21, not payload byte R4.
-                const bool handshakeStrobe =
-                    index == static_cast<std::size_t>(ExternalAudioRegister::register3) &&
-                    (value == 0x40u || value == 0xc0u);
                 if (!handshakeStrobe)
                     soundHostData_[soundHostCommandLatch_][index - 1u] = value;
                 if (index == static_cast<std::size_t>(ExternalAudioRegister::register2)) {
@@ -2115,7 +2117,8 @@ public:
                 soundHostTransactionBytes_[0] = value;
                 soundHostExpectedRegister_ = 1;
                 soundHostTransactionActive_ = true;
-            } else if (soundHostTransactionActive_ && index == soundHostExpectedRegister_) {
+            } else if (soundHostTransactionActive_ &&
+                       index == soundHostExpectedRegister_ && !handshakeStrobe) {
                 soundHostTransactionBytes_[index] = value;
                 ++soundHostExpectedRegister_;
                 if (index == static_cast<std::size_t>(ExternalAudioRegister::register2)) {
