@@ -1864,6 +1864,71 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(memory.read(0x80u, 0x01u) == 0xe0u);
     assert(memory.read(0x80u, 0x02u) == 0x11u);
     assert(memory.read(0x80u, 0x03u) == 0x91u);
+    assert(result.postServiceVisited);
+    assert(result.postServiceMarkerWritten);
+    assert(memory.read(0x29u, 0x44u) == 0x0fu);
+
+    // The 0x0B11 -> 0x0BD4 forced-entry path bypasses only the 0x09 gate.
+    // With E7 clear and bit 0A set, it writes the marker, computes RAM[42],
+    // calls the still-opaque 0x03B1 helper, then emits the exact cleanup tuple.
+    memory.clear(0u);
+    memory.write(0x29u, 0x90u, 0x00u);
+    memory.write(0x29u, 0x91u, 0x40u);
+    memory.write(0x29u, 0x92u, 0x40u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x35u, 0x20u); // RAM[0x4A], E7 clear
+    memory.write(0x29u, 0x34u, 0x12u); // E7 clear at 0x0B05
+    memory.write(0x29u, 0xfbu, 0x00u); // E7 clear at 0x0B0A
+    input.internalBit09 = false;
+    input.internalBit0A = true;
+    input.internalBitE4 = true;
+    input.ram2B = 0x42u;
+    input.ram4A = 0x00u;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.usedExtendedSlotPath);
+    assert(result.postServiceVisited && result.postServiceMarkerWritten);
+    assert(result.releaseCleanupTriggered && result.helper03B1Called);
+    assert(result.ram42Quotient == 2u);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceRelease);
+    assert(memory.read(0x29u, 0x44u) == 0x0fu);
+    assert(result.internalBit0C);
+    assert(result.page80WriteCount == 4u);
+    assert(result.page80Writes[0].offset == 0x00u &&
+           result.page80Writes[0].value == 0x41u);
+    assert(result.page80Writes[1].offset == 0x01u &&
+           result.page80Writes[1].value == 0x00u);
+    assert(result.page80Writes[2].offset == 0x02u &&
+           result.page80Writes[2].value == 0x00u);
+    assert(result.page80Writes[3].offset == 0x03u &&
+           result.page80Writes[3].value == 0x80u);
+    assert(memory.read(0x80u, 0x00u) == 0x41u);
+    assert(memory.read(0x80u, 0x01u) == 0x00u);
+    assert(memory.read(0x80u, 0x02u) == 0x00u);
+    assert(memory.read(0x80u, 0x03u) == 0x80u);
+
+    // When RAM[0x4A].7 is set, 0x0C11 tests bit 1 of P2:0x2E
+    // and sets internal bit 07 without writing the 0x44 marker or release tuple.
+    memory.clear(0u);
+    memory.write(0x29u, 0x91u, 0x40u);
+    memory.write(0x29u, 0x92u, 0x40u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x35u, 0xa0u);
+    memory.write(0x29u, 0x34u, 0x12u);
+    memory.write(0x29u, 0xfbu, 0x00u);
+    memory.write(0x29u, 0x2eu, 0x02u);
+    input.internalBit09 = false;
+    input.internalBit0A = true;
+    input.internalBitE4 = false;
+    input.ram4A = 0x00u;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.postServiceVisited);
+    assert(result.directByte4A == 0xa0u);
+    assert(result.internalBit07);
+    assert(!result.postServiceMarkerWritten);
+    assert(!result.releaseCleanupTriggered);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceMarker);
 
 }
 

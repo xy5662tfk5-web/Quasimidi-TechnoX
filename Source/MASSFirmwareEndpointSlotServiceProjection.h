@@ -35,6 +35,9 @@ struct MASSFirmwareEndpointSlotServiceInput {
     bool internalBit0D = false;
     bool internalBit0A = false;
     bool internalBitE4 = false;
+    // RAM[0x4A] is consumed by the shared 0x0BD1 post-service continuation.
+    // Extended-slot execution replaces this with the value read at 0x0B00.
+    std::uint8_t ram4A = 0;
     std::uint8_t directByte03 = 0;
     std::uint8_t directByte04 = 0;
     std::uint8_t slotIdentifierByteOffset = 0x44u;
@@ -72,9 +75,14 @@ struct MASSFirmwareEndpointSlotServiceResult {
     bool page80DirectPath = false;
     bool packetReady = false;
     bool internalBit0C = false;
+    bool postServiceVisited = false;
+    bool postServiceMarkerWritten = false;
+    bool releaseCleanupTriggered = false;
+    bool helper03B1Called = false;
+    std::uint8_t ram42Quotient = 0;
     std::uint8_t page80R6 = 0;
     std::uint8_t page80R7 = 0;
-    std::array<MASSFirmwareEndpointPage80Write, 6> page80Writes{};
+    std::array<MASSFirmwareEndpointPage80Write, 10> page80Writes{};
     std::uint8_t page80WriteCount = 0;
 
     MASS1848Result last1848{};
@@ -95,6 +103,7 @@ public:
         result.internalBit0C = input.internalBit0C;
         result.directByte03 = input.directByte03;
         result.directByte04 = input.directByte04;
+        result.directByte4A = input.ram4A;
 
         const auto slot4 = memory.read(input.page, add(input.slotBase, 4u));
         if (slot4 != 0u) {
@@ -225,16 +234,9 @@ private:
             result.internalBit09 = true;
 
         if (!result.internalBit09) {
-            // 0x0B11 -> 0x0BD4 when E7 is clear and bit 09 is not set.
-            if ((result.directByte4A & 0x80u) == 0u) {
-                memory.write(input.page, input.slotIdentifierByteOffset, 0x0fu);
-                result.status = input.internalBit0A
-                    ? MASSFirmwareEndpointServiceStatus::page80PostServiceRelease
-                    : MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
-            } else {
-                result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
-            }
-            return result;
+            // 0x0B11 jumps directly to 0x0BD4, bypassing only the 0x0BD1
+            // bit-09 gate. Execute the common continuation from that point.
+            return executePostService(memory, input, result, true);
         }
 
         // 0x0B16..0x0B1F: read +4? no semantic label is assigned; these
@@ -367,6 +369,59 @@ private:
         return result;
     }
 
+    // 0x0BD1..0x0C10 is shared by the normal packet/direct paths. The
+    // 0x0B11 branch can enter at 0x0BD4, so forcedEntry skips only JNB 0x09.
+    // This models the exact observable page writes; the called 0x03B1 helper
+    // remains an explicit opaque boundary pending its own full projection.
+    static MASSFirmwareEndpointSlotServiceResult executePostService(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointSlotServiceInput& input,
+        MASSFirmwareEndpointSlotServiceResult result,
+        bool forcedEntry) noexcept {
+        if (!forcedEntry && !result.internalBit09)
+            return result;
+
+        result.postServiceVisited = true;
+        if ((result.directByte4A & 0x80u) != 0u) {
+            // 0x0C11 reads the current P2 page at offset 0x2E and tests ACC.1.
+            if ((memory.read(input.page, 0x2eu) & 0x02u) != 0u)
+                result.internalBit07 = true;
+            if (forcedEntry)
+                result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
+            return result;
+        }
+
+        // 0x0BD9..0x0BDD: write the slot-service marker to P2:0x44.
+        memory.write(input.page, input.slotIdentifierByteOffset, 0x0fu);
+        result.postServiceMarkerWritten = true;
+
+        if (!input.internalBit0A) {
+            if (forcedEntry)
+                result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
+            return result;
+        }
+
+        // 0x0BE2..0x0BEC computes RAM[0x42] = (RAM[0x2B] & 0x0F) / 5,
+        // then calls 0x03B1. We preserve the call boundary but do not pretend
+        // its page-0x29D8 scan/update side effects are decoded yet.
+        result.ram42Quotient = static_cast<std::uint8_t>(
+            (input.ram2B & 0x0fu) / 5u);
+        result.helper03B1Called = true;
+        result.releaseCleanupTriggered = true;
+
+        // 0x0BF2..0x0C0D: select XDATA page 0x80 and send the cleanup tuple.
+        result.internalBit0C = input.internalBitE4;
+        writePage80(memory, result, 0x00u,
+                    static_cast<std::uint8_t>(input.ram2B - 1u));
+        writePage80(memory, result, 0x01u, 0x00u);
+        writePage80(memory, result, 0x02u, 0x00u);
+        writePage80(memory, result, 0x03u,
+                    input.internalBitE4 ? 0x80u : 0x00u);
+        if (forcedEntry)
+            result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceRelease;
+        return result;
+    }
+
     static MASSFirmwareEndpointSlotServiceResult preparePacketOrDirect(
         MASSFirmwareXDataPageMemory& memory,
         const MASSFirmwareEndpointSlotServiceInput& input,
@@ -378,7 +433,8 @@ private:
             result.status = MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite;
             result.page80DirectPath = true;
             result.packetReady = false;
-            return executePage80Direct(memory, input, result);
+            result = executePage80Direct(memory, input, result);
+            return executePostService(memory, input, result, false);
         }
 
         // 0x0B45..0x0B53 builds the 0x0DB7 tuple. R4 low three bits are
@@ -392,7 +448,7 @@ private:
         result.status = extended
             ? MASSFirmwareEndpointServiceStatus::page80ExtendedSlotPacketReady
             : MASSFirmwareEndpointServiceStatus::page80PacketReady;
-        return result;
+        return executePostService(memory, input, result, false);
     }
 };
 

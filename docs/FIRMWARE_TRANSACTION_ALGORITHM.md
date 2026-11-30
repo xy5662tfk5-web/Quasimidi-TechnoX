@@ -2570,3 +2570,18 @@ The first part of 0x0A57 is now projected as a separate operation from the 0x0D0
 The MASS1848Result now preserves the B register left by the second MUL AB/XCH sequence. This matters because 0x0AAF reuses B immediately after the preceding 0x0D80 or 0x1848 call. The current projection covers the 0x0A57 gate, 0x0AAF byte arithmetic, 0x0AF3 slot-value transform and the 0x0B3F packet-vs-direct branch. The detailed 0x0B5C direct page-0x80 read/modify/write transaction and the later 0x0BD1 release path remain separate follow-up work.
 
 The direct 0x0B5C route is also projected as ordered writes to XDATA page 0x80. Its phase preamble conditionally writes 0xC0/0x40 to offset 3 and sets/clears internal bit 0C. The sequence then writes RAM[0x2B]-1 and later RAM[0x2B] to offset 0, derives offsets 1 and 2 through the observed R6/R7 arithmetic and RLC operations, and finishes with the R4-derived byte at offset 3. This is kept as a separate direct page-80 transaction; it is not represented as the sequential 0x0DB7 packet.
+
+
+## 31. Shared post-service and release cleanup at 0x0BD1
+
+The latest instruction trace closes the continuation that follows the 0x0B3F packet/direct paths:
+
+- 0x0BD1 returns immediately when internal bit 0x09 is clear.
+- Otherwise, 0x0BD4 loads RAM[0x4A]. If bit 7 is set, control goes to 0x0C11, reads XDATA at the current P2 page and offset 0x2E, and sets internal bit 0x07 only when the returned byte's bit 1 is set.
+- If RAM[0x4A].7 is clear, 0x0BD9 writes 0x0F to XDATA at the current P2 page and offset 0x44.
+- When internal bit 0x0A is clear, the routine then returns.
+- When bit 0x0A is set, 0x0BE2 computes RAM[0x42] = (RAM[0x2B] & 0x0F) / 5 and calls 0x03B1. It then selects XDATA page 0x80, clears internal bit 0x0C, conditionally sets it when bit E4 is set, and writes four bytes to page 0x80 offsets 0..3: RAM[0x2B]-1, 0, 0, and 0x80 when E4 is set (otherwise 0).
+
+There is a second entry: 0x0B11 jumps directly to 0x0BD4 when the extended-slot path has not set internal bit 0x09. The projection now preserves this forced entry rather than incorrectly treating it as an ordinary 0x0BD1 return.
+
+Implementation note: `MASSFirmwareEndpointSlotServiceProjection::executePostService()` models the observed marker, bit-07 test, quotient, call boundary and page-0x80 cleanup writes. The body of helper 0x03B1 still has its own stateful scan/update behavior and is explicitly not claimed as implemented by this projection. The fields remain neutral firmware state; no voice-envelope or audio-chip meaning is inferred from the bit names.
