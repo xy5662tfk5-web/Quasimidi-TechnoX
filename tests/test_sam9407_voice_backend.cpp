@@ -82,8 +82,14 @@ int main() {
     float* loopChannels[] = {loopLeft.data(), loopRight.data()};
     loopEngine.render(loopChannels, 2, 5);
     loopEngine.noteOff(1, 60);
+    // The loop map has a two-word release tail beginning at word 4. Note Off
+    // must jump there immediately, not continue from word 2 until the loop ends.
+    loopLeft.fill(0.0f);
+    loopRight.fill(0.0f);
     loopEngine.render(loopChannels, 2, 1);
-    assert(energy(loopLeft, loopRight) > 0.2);
+    assert(std::abs(loopLeft[0]) < 0.01f);
+    assert(std::abs(loopRight[0]) < 0.01f);
+    assert(energy(loopLeft, loopRight) < 0.02);
 
     // Alternating loops keep the fractional sample coordinate consistent
     // through the direction reversal. At frame 3, position is 2.5 words:

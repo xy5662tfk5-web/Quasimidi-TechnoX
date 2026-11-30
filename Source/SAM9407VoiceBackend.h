@@ -325,9 +325,19 @@ public:
     void noteOff(int voiceIndex, const VoiceSlot&) noexcept override {
         if (validVoice(voiceIndex)) {
             auto& voice = voices_[static_cast<std::size_t>(voiceIndex)];
-            for (auto& layer : voice.layers)
-                if (layer.active)
-                    layer.released = true;
+            for (auto& layer : voice.layers) {
+                if (!layer.active)
+                    continue;
+
+                // Synthetic audition maps may carry a pre-rendered release
+                // tail after the sustain loop. Jump to that tail immediately
+                // on Note Off instead of waiting for the remainder of a long
+                // loop (which can be several seconds for evolving pad waves).
+                if (layer.mapping.loopMode != SAM9407LoopMode::oneShot &&
+                    layer.mapping.loopEndWord < layer.mapping.endWord)
+                    layer.position = static_cast<double>(layer.mapping.loopEndWord);
+                layer.released = true;
+            }
         }
         programRuntime_.noteOff(voiceIndex);
     }

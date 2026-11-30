@@ -496,19 +496,18 @@ juce::File QuasimidiTechnoXAudioProcessor::getSampleBankDirectoryForDisplay() co
 bool QuasimidiTechnoXAudioProcessor::loadSampleBankFromDirectory(
     const juce::File& directory)
 {
-    if (!directory.isDirectory()) {
-        sampleBankStatus.store(static_cast<int>(SampleBankStatus::missingFiles),
-                               std::memory_order_release);
+    if (!directory.isDirectory())
         return false;
-    }
 
     // Sample mappings and the memory-mapped backing image are read directly by
     // the audio callback. Pause processing and take JUCE's callback lock before
     // replacing either object, so no voice can retain a pointer into an unmapped file.
+    const bool wasSuspended = isSuspended();
     suspendProcessing(true);
     bool loaded = false;
     {
         const juce::ScopedLock callbackLock(getCallbackLock());
+        activeSampleBankDirectory = directory;
         clearSAM9407SampleMap();
         unloadWaveformMemoryFile();
 
@@ -532,7 +531,7 @@ bool QuasimidiTechnoXAudioProcessor::loadSampleBankFromDirectory(
             loaded = true;
         }
     }
-    suspendProcessing(false);
+    suspendProcessing(wasSuspended);
     return loaded;
 }
 
@@ -544,6 +543,7 @@ bool QuasimidiTechnoXAudioProcessor::rescanSampleBank()
 
 void QuasimidiTechnoXAudioProcessor::unloadSampleBank()
 {
+    const bool wasSuspended = isSuspended();
     suspendProcessing(true);
     {
         const juce::ScopedLock callbackLock(getCallbackLock());
@@ -553,7 +553,7 @@ void QuasimidiTechnoXAudioProcessor::unloadSampleBank()
         sampleBankStatus.store(static_cast<int>(SampleBankStatus::notLoaded),
                                std::memory_order_release);
     }
-    suspendProcessing(false);
+    suspendProcessing(wasSuspended);
 }
 
 void QuasimidiTechnoXAudioProcessor::initialisePartStates()
