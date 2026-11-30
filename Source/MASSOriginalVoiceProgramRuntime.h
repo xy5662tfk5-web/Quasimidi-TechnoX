@@ -24,6 +24,7 @@ class MASSOriginalVoiceProgramRuntime {
 public:
     static constexpr std::size_t kVoiceCount = VoiceManager::kVoiceCount;
     static constexpr std::size_t kFirmwareVariantCount = 2;
+    static constexpr std::size_t kMaximumQueuedPackets = 48;
 
     struct VoiceProgramBinding {
         bool active = false;
@@ -64,11 +65,14 @@ public:
 
     void reset() noexcept {
         voices_.fill(VoiceProgramBinding{});
+        packetQueues_.fill(PacketQueue{});
     }
 
     void resetVoice(int voiceIndex) noexcept {
-        if (validVoice(voiceIndex))
+        if (validVoice(voiceIndex)) {
             voices_[static_cast<std::size_t>(voiceIndex)] = VoiceProgramBinding{};
+            packetQueues_[static_cast<std::size_t>(voiceIndex)] = PacketQueue{};
+        }
     }
 
     // Synchronize from the authoritative VoiceSlot. This also handles mono
@@ -141,6 +145,7 @@ public:
             return;
         auto& binding = voices_[static_cast<std::size_t>(voiceIndex)];
         binding.commandCursors[firmwareFlag0ASet ? 1u : 0u] = 0;
+        packetQueues_[static_cast<std::size_t>(voiceIndex)] = PacketQueue{};
     }
 
     const MASSResourceCommand* peekNextCommand(
@@ -193,6 +198,65 @@ public:
             return false;
         ++binding.commandCursors[variant];
         return true;
+    }
+
+    // Transactionally stage a firmware-classified command into a bounded
+    // per-voice transport queue. A command needing additional IC4 state, or
+    // one whose complete packet batch will not fit, remains at the cursor.
+    // Queued bytes remain raw 0x0DB7 transport packets; no DSP register
+    // interpretation is implied by this handoff.
+    bool stageNextCommand(
+        int voiceIndex, bool firmwareFlag0ASet,
+        const MASSFirmwareCommandBoundaryState& state,
+        MASSFirmwarePacketPlan& stagedPlan) noexcept {
+        if (!validVoice(voiceIndex))
+            return false;
+        auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
+        const auto preview = previewNextCommand(
+            voiceIndex, firmwareFlag0ASet, state);
+        const bool terminal =
+            preview.status == MASSFirmwarePacketPlanStatus::ready ||
+            preview.status == MASSFirmwarePacketPlanStatus::fillerSlotOnly ||
+            preview.status == MASSFirmwarePacketPlanStatus::streamAdvanceOnly ||
+            preview.status == MASSFirmwarePacketPlanStatus::extendedBranchSuppressed;
+        if (!terminal)
+            return false;
+        if (preview.packetCount > kMaximumQueuedPackets - queue.count)
+            return false;
+        if (!advanceCommand(voiceIndex, firmwareFlag0ASet))
+            return false;
+
+        for (std::size_t i = 0; i < preview.packetCount; ++i) {
+            const auto tail = (queue.head + queue.count) % kMaximumQueuedPackets;
+            queue.packets[tail] = preview.packets[i];
+            ++queue.count;
+        }
+        stagedPlan = preview;
+        return true;
+    }
+
+    const MASSFirmwarePlannedPacket* peekQueuedPacket(int voiceIndex) const noexcept {
+        if (!validVoice(voiceIndex))
+            return nullptr;
+        const auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
+        return queue.count == 0u ? nullptr : &queue.packets[queue.head];
+    }
+
+    bool consumeQueuedPacket(int voiceIndex) noexcept {
+        if (!validVoice(voiceIndex))
+            return false;
+        auto& queue = packetQueues_[static_cast<std::size_t>(voiceIndex)];
+        if (queue.count == 0u)
+            return false;
+        queue.head = (queue.head + 1u) % kMaximumQueuedPackets;
+        --queue.count;
+        return true;
+    }
+
+    std::size_t queuedPacketCount(int voiceIndex) const noexcept {
+        if (!validVoice(voiceIndex))
+            return 0u;
+        return packetQueues_[static_cast<std::size_t>(voiceIndex)].count;
     }
 
     // Consume one immutable IC51 command and route its already-decoded kind
@@ -290,9 +354,16 @@ public:
     }
 
 private:
+    struct PacketQueue {
+        std::array<MASSFirmwarePlannedPacket, kMaximumQueuedPackets> packets{};
+        std::size_t head = 0;
+        std::size_t count = 0;
+    };
+
     const MASSResourceProgramCatalog* programCatalog_ = nullptr;
     const MASSIC51ExternalSoundMemoryImage* externalSoundMemoryImage_ = nullptr;
     std::array<VoiceProgramBinding, kVoiceCount> voices_{};
+    std::array<PacketQueue, kVoiceCount> packetQueues_{};
 
     static constexpr bool validVoice(int voiceIndex) noexcept {
         return voiceIndex >= 0 && voiceIndex < static_cast<int>(kVoiceCount);
@@ -301,6 +372,7 @@ private:
     void bind(int voiceIndex, const VoiceSlot& voice) noexcept {
         auto& binding = voices_[static_cast<std::size_t>(voiceIndex)];
         binding = VoiceProgramBinding{};
+        packetQueues_[static_cast<std::size_t>(voiceIndex)] = PacketQueue{};
         binding.active = true;
         binding.releasing = voice.releasing;
         binding.part = voice.part;
