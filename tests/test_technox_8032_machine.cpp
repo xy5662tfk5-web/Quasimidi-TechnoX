@@ -3,6 +3,8 @@
 #include "../Source/MASSResourceROM.h"
 #include "../Source/MASSAudioEngine.h"
 #include "../Source/MASSNoteEventAddressing.h"
+#include "../Source/MASSFirmwarePeripheralBridge.h"
+#include "../Source/SAM9407VoiceBackend.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -222,6 +224,77 @@ int main(int argc, char** argv) {
     machine.reset();
     assert(machine.cpu().registers().pc == 0);
     assert(machine.cpu().registers().sp == 0x07);
+
+    // Exercise the production bridge shape: IC4 MOVX/SFR traffic is forwarded
+    // into the installed M.A.S.S. backend. This backend records raw transport
+    // only and declines read responses, so the 8032 fallback remains intact.
+    auto bridgeBackend =
+        std::make_unique<technox::SAM9407VoiceBackend>();
+    auto bridgeEngine =
+        std::make_unique<technox::MASSAudioEngine>(bridgeBackend.get());
+    technox::MASSFirmwarePeripheralBridge firmwareBridge(*bridgeEngine);
+    auto bridgeMachine =
+        std::make_unique<TechnoX8032Machine>();
+    bridgeMachine->reset();
+    bridgeMachine->setSoundHostPeripheral(&firmwareBridge);
+    bridgeMachine->writeInternal(0x8eu, 0x01u);
+    bridgeMachine->writeExternal(0x8000u, 0x2au);
+    bridgeMachine->writeExternal(0x8001u, 0x12u);
+    bridgeMachine->writeExternal(0x8002u, 0x34u);
+    bridgeMachine->writeExternal(0x8003u, 0x56u);
+    bridgeMachine->writeExternal(0xff10u, 0x5au);
+    bridgeMachine->writeExternal(0xc123u, 0x76u);
+    const auto fallbackHostRead = bridgeMachine->readExternal(0x8000u);
+    const auto fallbackFF10Read = bridgeMachine->readExternal(0xff10u);
+    const auto fallbackMemoryRead = bridgeMachine->readExternal(0xc123u);
+    (void) fallbackHostRead;
+    (void) fallbackFF10Read;
+    assert(fallbackMemoryRead == 0x76u);
+    assert(bridgeMachine->xdataByteForTesting(0xc123u) == 0x76u);
+    bridgeMachine->writeInternal(0xb0u, 0xfbu);
+    bridgeMachine->writeInternal(0x8eu, 0x02u);
+
+    std::array<bool, 7> bridgeKindsSeen{};
+    for (std::uint64_t sequence = 0;
+         sequence < bridgeBackend->firmwarePeripheralEventCount(); ++sequence) {
+        const auto* event = bridgeBackend->firmwarePeripheralEventAt(sequence);
+        assert(event != nullptr);
+        switch (event->kind) {
+            case technox::MASSFirmwarePeripheralEventKind::hostRegisterWrite:
+                if (event->addressOrRegister < 4u &&
+                    event->value == std::array<std::uint8_t, 4>{
+                        0x2au, 0x12u, 0x34u, 0x56u
+                    }[event->addressOrRegister])
+                    bridgeKindsSeen[0] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::hostRegisterRead:
+                assert(!event->responseProvided);
+                bridgeKindsSeen[1] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::ff10Write:
+                assert(event->value == 0x5au);
+                bridgeKindsSeen[2] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::ff10Read:
+                assert(!event->responseProvided);
+                bridgeKindsSeen[3] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::externalMemoryWrite:
+                assert(event->addressOrRegister == 0xc123u);
+                assert(event->value == 0x76u);
+                bridgeKindsSeen[4] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::externalMemoryRead:
+                assert(!event->responseProvided);
+                bridgeKindsSeen[5] = true;
+                break;
+            case technox::MASSFirmwarePeripheralEventKind::busControlState:
+                bridgeKindsSeen[6] = true;
+                break;
+        }
+    }
+    for (const auto seen : bridgeKindsSeen)
+        assert(seen);
 
     // External hardware can independently drive GPIO input pins while the
     // CPU-visible output latch remains unchanged (P1.3/P1.5 on IC4).
