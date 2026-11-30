@@ -1827,6 +1827,10 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite);
     assert(result.page80DirectPath && !result.packetReady);
+    // Here the extended path set bit 09 before reaching 0x0BD1.
+    assert(result.postServiceVisited);
+    assert(result.postServiceMarkerWritten);
+    assert(memory.read(0x29u, 0x44u) == 0x0fu);
 
     // Slot status byte +0 bit 2 selects 0x0B5C. Exercise the actual
     // page-0x80 read/modify/write sequence and the phase-bit transition.
@@ -1864,9 +1868,6 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(memory.read(0x80u, 0x01u) == 0xe0u);
     assert(memory.read(0x80u, 0x02u) == 0x11u);
     assert(memory.read(0x80u, 0x03u) == 0x91u);
-    assert(result.postServiceVisited);
-    assert(result.postServiceMarkerWritten);
-    assert(memory.read(0x29u, 0x44u) == 0x0fu);
 
     // The 0x0B11 -> 0x0BD4 forced-entry path bypasses only the 0x09 gate.
     // With E7 clear and bit 0A set, it writes the marker, computes RAM[42],
