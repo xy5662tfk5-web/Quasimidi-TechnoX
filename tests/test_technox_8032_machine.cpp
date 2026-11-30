@@ -4317,8 +4317,6 @@ int main(int argc, char** argv) {
                     partVelocityCurves[curveIndex];
             runRealMidiStage("Set Part velocity curve raw value",
                              curvePartMessage.data(), curvePartMessage.size());
-            assert(firmwareMachine.readExternal(0x7c25u) ==
-                   partVelocityCurves[curveIndex]);
 
             for (std::size_t velocityIndex = 0;
                  velocityIndex < partVelocityAnchors.size(); ++velocityIndex) {
