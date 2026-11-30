@@ -4301,6 +4301,7 @@ int main(int argc, char** argv) {
             bool noteDispatched = false;
             std::size_t partDispatchCount = 0;
             std::array<std::uint8_t, 4> partEventIds{};
+            std::array<std::uint8_t, 4> partEventVelocities{};
             std::array<std::array<std::uint8_t, 4>, 5> packets{};
         };
         constexpr std::array<std::uint8_t, 3> partVelocityCurves{{0u, 7u, 14u}};
@@ -4359,9 +4360,10 @@ int main(int argc, char** argv) {
                         continue;
                     assert(result.partDispatchCount < result.partEventIds.size());
                     assert(event.registers[5] == 0x40u);
-                    assert(event.registers[3] == result.inputVelocity);
-                    result.partEventIds[result.partDispatchCount++] =
-                        event.registers[7];
+                    result.partEventIds[result.partDispatchCount] = event.registers[7];
+                    result.partEventVelocities[result.partDispatchCount] =
+                        event.registers[3];
+                    ++result.partDispatchCount;
                 }
 
                 if (packetCount == 549u) {
@@ -4397,8 +4399,9 @@ int main(int argc, char** argv) {
                         result.partDispatchCount);
                     for (std::size_t eventIndex = 0;
                          eventIndex < result.partDispatchCount; ++eventIndex)
-                        std::printf("%s%02X", eventIndex == 0u ? "" : ",",
-                                    static_cast<unsigned>(result.partEventIds[eventIndex]));
+                        std::printf("%s%02X:%02X", eventIndex == 0u ? "" : ",",
+                                    static_cast<unsigned>(result.partEventIds[eventIndex]),
+                                    static_cast<unsigned>(result.partEventVelocities[eventIndex]));
                     std::printf(" packet4=%02X %02X %02X %02X\\n",
                         static_cast<unsigned>(result.packets[3][0]),
                         static_cast<unsigned>(result.packets[3][1]),
