@@ -433,8 +433,9 @@ public:
         const MASSIC51ExternalSoundMemoryImage*) noexcept {}
     virtual void setWaveformMemoryView(const MASSWaveformMemoryView*) noexcept {}
 
-    // Optional raw transport hooks for a live IC4 host bridge. Returning false
-    // from reads preserves the 8032 machine's existing open-bus/XDATA behavior.
+    // Optional raw transport hooks for a live IC4 host bridge. A read callback
+    // that returns false must leave its output byte unchanged so the 8032
+    // machine's existing open-bus/XDATA fallback remains intact.
     // Default implementations intentionally do not emulate an unidentified DSP.
     virtual bool tryReadFirmwareHostRegister(
         const MASSFirmwareHostBusContext&, std::uint8_t,
