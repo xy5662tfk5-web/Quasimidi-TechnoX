@@ -40,6 +40,8 @@ public:
         bool ic51Selected = false;
         bool soundDeviceResetReleased = true;
     };
+    struct SoundCommandPacket;
+
     // Optional peripheral seam for the undocumented 0x8000-0x8003 host port.
     // Implementations receive the exact IC4 bus context. These callbacks run
     // synchronously inside MOVX handling and must not block or allocate. No
@@ -63,6 +65,11 @@ public:
             const SoundHostBusContext& context,
             std::uint8_t registerIndex,
             std::uint8_t value) noexcept = 0;
+        // One callback for a contiguous offset-0,1,2,3 transaction. The raw
+        // per-register callbacks above are still issued for every byte.
+        virtual void writeCommandPacket(const SoundCommandPacket& packet) noexcept {
+            (void) packet;
+        }
 
         // Raw FF10 aperture. The firmware changes bus mode around this port,
         // so implementations receive the mode and decide how to interpret the
@@ -2152,6 +2159,8 @@ public:
                     packet.soundDeviceResetReleased =
                         packet.byteContext[0].soundDeviceResetReleased;
                     ++soundCommandPacketCount_;
+                    if (soundHostPeripheral_ != nullptr)
+                        soundHostPeripheral_->writeCommandPacket(packet);
                     soundHostTransactionActive_ = false;
                     soundHostExpectedRegister_ = 0;
                 }
