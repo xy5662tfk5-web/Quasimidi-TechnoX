@@ -46,11 +46,32 @@ public:
         ++writeCount;
     }
 
+    std::uint8_t readFF10DataPort(
+        const technox::TechnoX8032Machine::SoundHostBusContext& context) noexcept override {
+        ff10ReadContext = context;
+        ++ff10ReadCount;
+        return ff10ReadValue;
+    }
+
+    void writeFF10DataPort(
+        const technox::TechnoX8032Machine::SoundHostBusContext& context,
+        std::uint8_t value) noexcept override {
+        ff10WriteContext = context;
+        ff10WriteValue = value;
+        ++ff10WriteCount;
+    }
+
     std::array<std::uint8_t, 4> readValues{{0xa0u, 0xb1u, 0xc2u, 0xd3u}};
     std::array<technox::TechnoX8032Machine::SoundHostBusContext, 4> readContexts{};
     std::array<std::size_t, 4> readCounts{};
     std::array<Write, 8> writes{};
     std::size_t writeCount = 0;
+    std::uint8_t ff10ReadValue = 0xacu;
+    std::size_t ff10ReadCount = 0;
+    std::size_t ff10WriteCount = 0;
+    std::uint8_t ff10WriteValue = 0;
+    technox::TechnoX8032Machine::SoundHostBusContext ff10ReadContext{};
+    technox::TechnoX8032Machine::SoundHostBusContext ff10WriteContext{};
 };
 
 class FX1CatalogProbeBackend final : public technox::IMASSVoiceBackend {
@@ -322,6 +343,39 @@ int main(int argc, char** argv) {
         assert(event.responseFromPeripheral);
         assert(!event.responseInjectedForTesting);
     }
+
+    // FF10 is exposed as a raw, mode-aware data aperture. Mode 0/1 retains
+    // status/data-port behaviour; mode 2 is forwarded unchanged for the
+    // attached peripheral to interpret as the alternate bus transfer.
+    peripheralMachine->writeInternal(0x8eu, 0x01u);
+    peripheralMachine->writeExternal(0xff10u, 0x5au);
+    assert(peripheral.ff10WriteCount == 1u);
+    assert(peripheral.ff10WriteValue == 0x5au);
+    assert(peripheral.ff10WriteContext.soundBusMode == 0x01u);
+    assert(peripheral.ff10WriteContext.port2 == 0x19u);
+    assert(peripheral.ff10WriteContext.port3 == 0x29u);
+    assert(peripheralMachine->lastSoundDeviceWrite() == 0x5au);
+    assert(peripheralMachine->ff10WriteAt(0).deliveredToPeripheral);
+    const auto statusResponse = peripheralMachine->readExternal(0xff10u);
+    assert(statusResponse == 0xacu);
+    assert(peripheral.ff10ReadCount == 1u);
+    assert(peripheral.ff10ReadContext.soundBusMode == 0x01u);
+    assert(peripheralMachine->ff10ReadAt(0).responseFromPeripheral);
+    assert(peripheralMachine->ff10ReadAt(0).value == 0xacu);
+
+    peripheralMachine->writeInternal(0x8eu, 0x02u);
+    peripheralMachine->writeExternal(0xff10u, 0x77u);
+    assert(peripheral.ff10WriteCount == 2u);
+    assert(peripheral.ff10WriteValue == 0x77u);
+    assert(peripheral.ff10WriteContext.soundBusMode == 0x02u);
+    assert(peripheralMachine->ff10WriteAt(1).soundBusMode == 0x02u);
+    assert(peripheralMachine->ff10WriteAt(1).deliveredToPeripheral);
+    const auto memoryModeResponse = peripheralMachine->readExternal(0xff10u);
+    assert(memoryModeResponse == 0xacu);
+    assert(peripheral.ff10ReadCount == 2u);
+    assert(peripheral.ff10ReadContext.soundBusMode == 0x02u);
+    assert(peripheralMachine->ff10ReadAt(1).soundBusMode == 0x02u);
+    assert(peripheralMachine->ff10ReadAt(1).responseFromPeripheral);
 
     machine.writeExternal(0x8000u, 0x11u);
     // Re-selecting the same device index returns the independently supplied response.
