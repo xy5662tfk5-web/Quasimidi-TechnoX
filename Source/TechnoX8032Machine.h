@@ -1968,7 +1968,10 @@ public:
                     (ff10WriteCount_ - 1u) % ff10WriteTrace_.size();
                 ff10WriteTrace_[eventIndex].deliveredToPeripheral = true;
             }
-            return;
+            if (!ramMode)
+                return;
+            // In memory mode the callback observes the transfer, but the
+            // machine still performs its original XDATA mirror write below.
         }
         if (isXdataRam(address)) {
             xdata_[address] = value;
