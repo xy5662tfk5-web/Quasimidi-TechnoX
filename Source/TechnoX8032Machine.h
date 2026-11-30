@@ -50,6 +50,15 @@ public:
         virtual std::uint8_t readRegister(
             const SoundHostBusContext& context,
             std::uint8_t registerIndex) noexcept = 0;
+        // Optional no-response path: a passive recorder can observe the bus
+        // without replacing the machine's current open-bus/test fallback.
+        virtual bool tryReadRegister(
+            const SoundHostBusContext& context,
+            std::uint8_t registerIndex,
+            std::uint8_t& value) noexcept {
+            value = readRegister(context, registerIndex);
+            return true;
+        }
         virtual void writeRegister(
             const SoundHostBusContext& context,
             std::uint8_t registerIndex,
@@ -62,6 +71,12 @@ public:
             const SoundHostBusContext& context) noexcept {
             (void) context;
             return 0xffu;
+        }
+        virtual bool tryReadFF10DataPort(
+            const SoundHostBusContext& context,
+            std::uint8_t& value) noexcept {
+            value = readFF10DataPort(context);
+            return true;
         }
         virtual void writeFF10DataPort(
             const SoundHostBusContext& context,
@@ -1599,13 +1614,13 @@ public:
             context.ic51Selected = ic51Selected;
             context.soundDeviceResetReleased = soundDeviceResetReleased_;
 
-            const bool responseFromPeripheral = soundHostPeripheral_ != nullptr;
-            const std::uint8_t value = responseFromPeripheral
-                ? soundHostPeripheral_->readRegister(
-                    context, static_cast<std::uint8_t>(index))
-                : (index == 0u
-                    ? commandPort_[index]
-                    : soundHostResponseData_[soundHostCommandLatch_][index - 1u]);
+            std::uint8_t value = index == 0u
+                ? commandPort_[index]
+                : soundHostResponseData_[soundHostCommandLatch_][index - 1u];
+            const bool responseFromPeripheral =
+                soundHostPeripheral_ != nullptr &&
+                soundHostPeripheral_->tryReadRegister(
+                    context, static_cast<std::uint8_t>(index), value);
             auto& event = soundHostReadTrace_[
                 soundHostReadCount_ % soundHostReadTrace_.size()];
             event.registerIndex = static_cast<std::uint8_t>(index);
@@ -1646,9 +1661,18 @@ public:
 
             auto& event = ff10ReadTrace_[
                 ff10ReadCount_ % ff10ReadTrace_.size()];
-            event.value = soundHostPeripheral_ != nullptr
-                ? soundHostPeripheral_->readFF10DataPort(context)
-                : soundDeviceResponse_;
+            const bool responseFromPeripheral =
+                soundHostPeripheral_ != nullptr &&
+                soundHostPeripheral_->tryReadFF10DataPort(
+                    context, event.value);
+            if (!responseFromPeripheral) {
+                if ((internal_[0x8e] & 0x03u) == 0x02u)
+                    ; // Unhandled memory-mode reads continue through XDATA below.
+                else
+                    event.value = soundDeviceResponse_;
+            }
+            if (responseFromPeripheral ||
+                (internal_[0x8e] & 0x03u) != 0x02u) {
             event.instructionPC = context.instructionPC;
             event.stackReturnPC = currentStackReturnPC();
             event.port2 = context.port2;
@@ -1656,11 +1680,12 @@ public:
             event.soundBusMode = context.soundBusMode;
             event.ic51Selected = context.ic51Selected;
             event.soundDeviceResetReleased = context.soundDeviceResetReleased;
-            event.responseFromPeripheral = soundHostPeripheral_ != nullptr;
+            event.responseFromPeripheral = responseFromPeripheral;
             event.eventSequence = ++traceEventSequence_;
             event.machineCycle = context.machineCycle;
             ++ff10ReadCount_;
             return event.value;
+            }
         }
         for (std::size_t i = 0; i < testExternalReadOverrideEnabled_.size(); ++i) {
             if (!testExternalReadOverrideEnabled_[i] ||
