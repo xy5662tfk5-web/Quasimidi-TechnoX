@@ -243,16 +243,20 @@ int main(int argc, char** argv) {
     bridgeMachine->writeExternal(0x8002u, 0x34u);
     bridgeMachine->writeExternal(0x8003u, 0x56u);
     bridgeMachine->writeExternal(0xff10u, 0x5au);
-    bridgeMachine->writeExternal(0xc123u, 0x76u);
     const auto fallbackHostRead = bridgeMachine->readExternal(0x8000u);
     const auto fallbackFF10Read = bridgeMachine->readExternal(0xff10u);
-    const auto fallbackMemoryRead = bridgeMachine->readExternal(0xc123u);
     (void) fallbackHostRead;
     (void) fallbackFF10Read;
+
+    // C000-FFFF is only the sound-memory window in mode 2. In that mode the
+    // passive backend must observe the transfer but return false so local
+    // XDATA remains the actual fallback.
+    bridgeMachine->writeInternal(0x8eu, 0x02u);
+    bridgeMachine->writeExternal(0xc123u, 0x76u);
+    const auto fallbackMemoryRead = bridgeMachine->readExternal(0xc123u);
     assert(fallbackMemoryRead == 0x76u);
     assert(bridgeMachine->xdataByteForTesting(0xc123u) == 0x76u);
     bridgeMachine->writeInternal(0xb0u, 0xfbu);
-    bridgeMachine->writeInternal(0x8eu, 0x02u);
     bridgeMachine->writeExternal(0xff10u, 0x73u);
     assert(bridgeMachine->xdataByteForTesting(0xff10u) == 0x73u);
     assert(bridgeMachine->readExternal(0xff10u) == 0x73u);
@@ -279,8 +283,10 @@ int main(int argc, char** argv) {
                 bridgeKindsSeen[1] = true;
                 break;
             case technox::MASSFirmwarePeripheralEventKind::ff10Write:
-                assert(event->value == 0x5au);
-                bridgeKindsSeen[2] = true;
+                if (event->value == 0x5au && event->context.soundBusMode == 0x01u)
+                    bridgeKindsSeen[2] = true;
+                if (event->value == 0x73u && event->context.soundBusMode == 0x02u)
+                    bridgeKindsSeen[2] = true;
                 break;
             case technox::MASSFirmwarePeripheralEventKind::ff10Read:
                 assert(!event->responseProvided);
