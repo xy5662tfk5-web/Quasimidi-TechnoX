@@ -5404,10 +5404,12 @@ int main(int argc, char** argv) {
         const auto note72ExecutionTraceRetained =
             firmwareMachine.executionInstructionTraceRetainedCountForTesting();
         assert(note72ExecutionTraceCount > 0u);
-        const std::array<std::uint16_t, 6> expectedVelocityProjectionPCs{{
-            0x2089u, 0x208au, 0x208bu, 0x208cu, 0x208eu, 0x210fu
+        const std::array<std::uint16_t, 7> expectedVelocityProjectionPCs{{
+            0x2089u, 0x208au, 0x208bu, 0x208cu, 0x208eu, 0x2092u, 0x210fu
         }};
-        std::array<std::size_t, 6> velocityProjectionPositions{};
+        std::array<std::size_t, 7> velocityProjectionPositions{};
+        bool foundNote72SlotDispatchBranch = false;
+        TechnoX8032Machine::ExecutionInstructionEvent note72SlotDispatchBranch{};
         velocityProjectionPositions.fill(
             std::numeric_limits<std::size_t>::max());
         for (std::size_t absolute = note72ExecutionTraceCount -
@@ -5431,7 +5433,19 @@ int main(int argc, char** argv) {
                 assert(event.opcodeBytes[0] == 0x54u);
             else if (event.instructionPC == 0x208eu)
                 assert(event.opcodeBytes[0] == 0xfbu);
+            else if (event.instructionPC == 0x2092u) {
+                // JNB ACC.2,0x210F: the real Note-72 staging byte takes the
+                // short-packet route. 0xE2 is ACC.2 in the MCS-51 bit map.
+                note72SlotDispatchBranch = event;
+                foundNote72SlotDispatchBranch = true;
+                assert(event.opcodeBytes[0] == 0x30u);
+                assert(event.opcodeBytes[1] == 0xe2u);
+                assert((event.accumulator & 0x04u) == 0u);
+                assert(event.stackReturnPC == 0x1720u);
+            }
         }
+        assert(foundNote72SlotDispatchBranch);
+        assert(note72SlotDispatchBranch.instructionPC == 0x2092u);
         for (std::size_t i = 0; i < velocityProjectionPositions.size(); ++i)
             assert(velocityProjectionPositions[i] !=
                    std::numeric_limits<std::size_t>::max());
