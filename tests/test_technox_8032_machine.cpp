@@ -505,6 +505,7 @@ int main(int argc, char** argv) {
     assert(peripheral.ff10WriteContext.soundBusMode == 0x02u);
     assert(peripheralMachine->ff10WriteAt(1).soundBusMode == 0x02u);
     assert(peripheralMachine->ff10WriteAt(1).deliveredToPeripheral);
+    assert(peripheralMachine->xdataByteForTesting(0xff10u) == 0x77u);
     const auto memoryModeResponse = peripheralMachine->readExternal(0xff10u);
     assert(memoryModeResponse == 0xacu);
     assert(peripheral.ff10ReadCount == 2u);
