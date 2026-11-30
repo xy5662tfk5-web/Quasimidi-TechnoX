@@ -254,6 +254,10 @@ int main(int argc, char** argv) {
     bridgeMachine->writeInternal(0xb0u, 0xfbu);
     bridgeMachine->writeInternal(0x8eu, 0x02u);
 
+    constexpr std::array<std::uint8_t, 4> expectedBridgeRegisterWrites{{
+        0x2au, 0x12u, 0x34u, 0x56u
+    }};
+    std::array<bool, 4> bridgeRegisterWritesSeen{};
     std::array<bool, 7> bridgeKindsSeen{};
     for (std::uint64_t sequence = 0;
          sequence < bridgeBackend->firmwarePeripheralEventCount(); ++sequence) {
@@ -261,11 +265,11 @@ int main(int argc, char** argv) {
         assert(event != nullptr);
         switch (event->kind) {
             case technox::MASSFirmwarePeripheralEventKind::hostRegisterWrite:
-                if (event->addressOrRegister < 4u &&
-                    event->value == std::array<std::uint8_t, 4>{
-                        0x2au, 0x12u, 0x34u, 0x56u
-                    }[event->addressOrRegister])
+                if (event->addressOrRegister < expectedBridgeRegisterWrites.size() &&
+                    event->value == expectedBridgeRegisterWrites[event->addressOrRegister]) {
+                    bridgeRegisterWritesSeen[event->addressOrRegister] = true;
                     bridgeKindsSeen[0] = true;
+                }
                 break;
             case technox::MASSFirmwarePeripheralEventKind::hostRegisterRead:
                 assert(!event->responseProvided);
@@ -294,6 +298,8 @@ int main(int argc, char** argv) {
         }
     }
     for (const auto seen : bridgeKindsSeen)
+        assert(seen);
+    for (const auto seen : bridgeRegisterWritesSeen)
         assert(seen);
 
     // External hardware can independently drive GPIO input pins while the
