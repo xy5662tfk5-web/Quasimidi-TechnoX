@@ -239,17 +239,9 @@ public:
 
         const auto previousCount = queue.count;
         const auto previousBatchCount = queue.batchCount;
-        for (std::size_t i = 0; i < preview.packetCount; ++i) {
-            const auto tail = (queue.head + queue.count) % kMaximumQueuedPackets;
-            queue.packets[tail] = preview.packets[i];
-            ++queue.count;
-        }
-        if (preview.packetCount != 0u) {
-            const auto batchTail =
-                (queue.batchHead + queue.batchCount) % kMaximumQueuedPackets;
-            queue.batchPacketCounts[batchTail] = preview.packetCount;
-            ++queue.batchCount;
-        }
+        if (preview.packetCount != 0u &&
+            !appendPacketBatch(queue, preview))
+            return false;
 
         // Commit the IC51 cursor last. If the binding became invalid between
         // preview and commit, roll back both packet and batch reservations.
@@ -260,6 +252,18 @@ public:
         }
         stagedPlan = preview;
         return true;
+    }
+
+    // Enqueue a fully planned packet batch produced by another verified
+    // firmware stage (for example, a later interpolation writer). This does
+    // not move an IC51 command cursor; the caller owns that stage's commit.
+    bool enqueuePacketBatch(
+        int voiceIndex, const MASSFirmwarePacketPlan& plan) noexcept {
+        if (!validVoice(voiceIndex) ||
+            plan.status != MASSFirmwarePacketPlanStatus::ready)
+            return false;
+        return appendPacketBatch(
+            packetQueues_[static_cast<std::size_t>(voiceIndex)], plan);
     }
 
     // Copy the complete next command batch for an atomic downstream handoff.
@@ -445,6 +449,28 @@ private:
         std::size_t batchHead = 0;
         std::size_t batchCount = 0;
     };
+
+    static bool appendPacketBatch(
+        PacketQueue& queue, const MASSFirmwarePacketPlan& plan) noexcept {
+        if (plan.status != MASSFirmwarePacketPlanStatus::ready ||
+            plan.packetCount == 0u ||
+            plan.packetCount > plan.packets.size() ||
+            queue.count > kMaximumQueuedPackets ||
+            plan.packetCount > kMaximumQueuedPackets - queue.count ||
+            queue.batchCount >= kMaximumQueuedPackets)
+            return false;
+
+        for (std::size_t i = 0; i < plan.packetCount; ++i) {
+            const auto tail = (queue.head + queue.count) % kMaximumQueuedPackets;
+            queue.packets[tail] = plan.packets[i];
+            ++queue.count;
+        }
+        const auto batchTail =
+            (queue.batchHead + queue.batchCount) % kMaximumQueuedPackets;
+        queue.batchPacketCounts[batchTail] = plan.packetCount;
+        ++queue.batchCount;
+        return true;
+    }
 
     const MASSResourceProgramCatalog* programCatalog_ = nullptr;
     const MASSIC51ExternalSoundMemoryImage* externalSoundMemoryImage_ = nullptr;
