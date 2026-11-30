@@ -1256,7 +1256,8 @@ void testOriginalVoiceProgramRuntime(
         runtime.rewindCommandStream(4, false);
         const auto* pending = runtime.peekNextCommand(4, false);
         assert(pending == &normal->stream.commands[0]);
-        const auto preview = runtime.previewNextCommand(4, false, packetState);
+        MASSFirmwareCommandBoundaryState previewState{};
+        const auto preview = runtime.previewNextCommand(4, false, previewState);
         (void) preview;
         assert(runtime.commandCursor(4, false) == 0u);
         assert(runtime.peekNextCommand(4, false) == pending);
