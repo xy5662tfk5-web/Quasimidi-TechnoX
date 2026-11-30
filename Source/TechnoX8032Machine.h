@@ -54,6 +54,21 @@ public:
             const SoundHostBusContext& context,
             std::uint8_t registerIndex,
             std::uint8_t value) noexcept = 0;
+
+        // Raw FF10 aperture. The firmware changes bus mode around this port,
+        // so implementations receive the mode and decide how to interpret the
+        // byte. Defaults preserve the open-bus/no-device behavior.
+        virtual std::uint8_t readFF10DataPort(
+            const SoundHostBusContext& context) noexcept {
+            (void) context;
+            return 0xffu;
+        }
+        virtual void writeFF10DataPort(
+            const SoundHostBusContext& context,
+            std::uint8_t value) noexcept {
+            (void) context;
+            (void) value;
+        }
     };
 
     struct SoundCommandPacket {
@@ -363,6 +378,7 @@ public:
         std::uint8_t soundBusMode = 0;
         bool ic51Selected = false;
         bool soundDeviceResetReleased = true;
+        bool responseFromPeripheral = false;
         std::uint64_t eventSequence = 0;
         std::uint64_t machineCycle = 0;
     };
@@ -376,6 +392,7 @@ public:
         std::uint8_t soundBusMode = 0;
         bool ic51Selected = false;
         bool soundDeviceResetReleased = true;
+        bool deliveredToPeripheral = false;
         std::uint64_t eventSequence = 0;
         std::uint64_t machineCycle = 0;
     };
@@ -1541,21 +1558,38 @@ public:
             ++soundHostReadCount_;
             return value;
         }
-        if (address == 0xff10u && (internal_[0x8e] & 0x03u) != 0x02u) {
-            // Preserve the real firmware's status/data-port reads so the
-            // startup ready poll can be traced without inventing a response.
+        if (address == 0xff10u &&
+            ((internal_[0x8e] & 0x03u) != 0x02u ||
+             soundHostPeripheral_ != nullptr)) {
+            // The same raw FF10 aperture is used under different external-bus
+            // modes. Forward the mode/context to a connected peripheral rather
+            // than assigning register or memory semantics in the CPU model.
+            SoundHostBusContext context{};
+            context.instructionPC =
+                static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+            context.machineCycle = elapsedMachineCycles_;
+            context.deviceIndex = soundHostCommandLatch_;
+            context.port2 = portPins_[2];
+            context.port3 = portPins_[3];
+            context.soundBusMode = internal_[0x8e];
+            context.ic51Selected = ic51Selected;
+            context.soundDeviceResetReleased = soundDeviceResetReleased_;
+
             auto& event = ff10ReadTrace_[
                 ff10ReadCount_ % ff10ReadTrace_.size()];
-            event.value = soundDeviceResponse_;
-            event.instructionPC = static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+            event.value = soundHostPeripheral_ != nullptr
+                ? soundHostPeripheral_->readFF10DataPort(context)
+                : soundDeviceResponse_;
+            event.instructionPC = context.instructionPC;
             event.stackReturnPC = currentStackReturnPC();
-            event.port2 = portPins_[2];
-            event.port3 = portPins_[3];
-            event.soundBusMode = internal_[0x8e];
-            event.ic51Selected = ic51Selected;
-            event.soundDeviceResetReleased = soundDeviceResetReleased_;
+            event.port2 = context.port2;
+            event.port3 = context.port3;
+            event.soundBusMode = context.soundBusMode;
+            event.ic51Selected = context.ic51Selected;
+            event.soundDeviceResetReleased = context.soundDeviceResetReleased;
+            event.responseFromPeripheral = soundHostPeripheral_ != nullptr;
             event.eventSequence = ++traceEventSequence_;
-            event.machineCycle = elapsedMachineCycles_;
+            event.machineCycle = context.machineCycle;
             ++ff10ReadCount_;
             return event.value;
         }
@@ -1772,6 +1806,7 @@ public:
             event.soundBusMode = internal_[0x8e];
             event.ic51Selected = ic51Selected;
             event.soundDeviceResetReleased = soundDeviceResetReleased_;
+            event.deliveredToPeripheral = false;
             accessSequence = ++traceEventSequence_;
             event.eventSequence = accessSequence;
             event.machineCycle = elapsedMachineCycles_;
@@ -1805,8 +1840,27 @@ public:
             }
             return; // IC51 is read-only; dedicated I/O and RAM remain writable.
         }
-        if (address == 0xff10u && !ramMode) {
-            soundDeviceWrite_ = value; // status-port traffic outside RAM mode
+        if (address == 0xff10u &&
+            (!ramMode || soundHostPeripheral_ != nullptr)) {
+            if (!ramMode)
+                soundDeviceWrite_ = value; // legacy status/data-port latch
+
+            if (soundHostPeripheral_ != nullptr) {
+                SoundHostBusContext context{};
+                context.instructionPC =
+                    static_cast<std::uint16_t>(cpu_.registers().pc - 1u);
+                context.machineCycle = elapsedMachineCycles_;
+                context.deviceIndex = soundHostCommandLatch_;
+                context.port2 = portPins_[2];
+                context.port3 = portPins_[3];
+                context.soundBusMode = internal_[0x8e];
+                context.ic51Selected = ic51Selected;
+                context.soundDeviceResetReleased = soundDeviceResetReleased_;
+                soundHostPeripheral_->writeFF10DataPort(context, value);
+                const auto eventIndex =
+                    (ff10WriteCount_ - 1u) % ff10WriteTrace_.size();
+                ff10WriteTrace_[eventIndex].deliveredToPeripheral = true;
+            }
             return;
         }
         if (isXdataRam(address)) {
