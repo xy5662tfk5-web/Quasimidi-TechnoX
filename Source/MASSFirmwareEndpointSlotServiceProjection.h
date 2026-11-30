@@ -31,6 +31,7 @@ struct MASSFirmwareEndpointSlotServiceInput {
     std::uint8_t bRegister = 0;
 
     bool internalBit09 = false;
+    bool internalBit07 = false;
     bool internalBit0C = false;
     bool internalBit0D = false;
     bool internalBit0A = false;
@@ -114,6 +115,7 @@ public:
         result.f0 = memory.read(input.page, add(input.slotBase, 1u));
         result.bRegister = input.bRegister;
         result.internalBit09 = input.internalBit09;
+        result.internalBit07 = input.internalBit07;
         result.internalBit0C = input.internalBit0C;
         result.directByte03 = input.directByte03;
         result.directByte04 = input.directByte04;

@@ -2636,3 +2636,20 @@ The 0x0DF7 routine is called 32 times by 0x0E3A with R6 taking values 0x00 throu
 6. Call 0x0DB7 with the resulting R5/R2/R3/R4 bytes, then restore P2 from RAM[0x2D].
 
 The model composes the previously separated 0x0DCE and 0x0DB7 helpers and requires the caller to provide actual external readback bytes. It does not simulate or assume the receiving device's response.
+
+
+## 36. Boot initializer 0x0E3A
+
+The 0x0E3A routine is now projected as an ordered initialization plan, with all receiver readback bytes explicitly supplied by the caller:
+
+- It clears internal bit 0x0C, extracts bit 0 of entry R7, applies SWAP/RR, reads XDATA P2:0x20 offset 0x64, applies RR, subtracts one, masks the low nibble, swaps the nibbles and adds the saved R7 contribution.
+- It calls 0x0E21 with R2=R7+2. Since bit 0x0C was cleared at entry, the initial control write is 0x40 at offset 3, followed by the index at offset 0.
+- It sends 256 packets with R5 = 0, 0xFF, 0xFE, ... 0x01 and R2/R3/R4 all zero.
+- It sets internal bit 0x0C and sends the same 256-index sequence with R4=0x80.
+- It calls 0x0DF7 for R6=0x00..0x1F (32 probes), carrying the phase state from one output packet to the next.
+- It reads offset 0 once and discards that value, computes R2=R7+3, calls 0x0E21 again, and restores P2 from RAM[0x2D].
+
+The result contains all 512 zeroing packets, all 32 readback-dependent probe results, and the initial/final two-write control/index sequences. The 32 readback triplets are inputs; the model never fabricates receiver responses or assigns the initialization values to specific audio registers.
+
+
+The 0x0C11 projection also carries the incoming internal bit 0x07. The firmware only sets this bit when the byte read at P2:RAM[0x2E] has bit 1 set; a zero read does not clear a previously set bit.

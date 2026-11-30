@@ -1428,6 +1428,89 @@ public:
     }
 };
 
+struct MASS0E3AInitializationInput {
+    std::uint8_t entryR7 = 0;
+    std::uint8_t page20Offset64 = 0;
+    std::uint8_t ram2D = 0;
+    bool internalBitE3 = false;
+    bool internalBitE4 = false;
+    std::array<std::uint8_t, 32> probePrePacketOffset2{};
+    std::array<std::array<std::uint8_t, 3>, 32> probeReadback{};
+};
+
+struct MASS0E3AInitializationResult {
+    std::uint8_t computedR7 = 0;
+    std::uint8_t initialIndex = 0;
+    std::uint8_t finalIndex = 0;
+    std::uint8_t restoredP2Page = 0;
+    bool finalInternalBitE3 = false;
+    bool finalInternalBit0C = false;
+    bool readsAndDiscardsOffset0BeforeFinalIndex = true;
+    MASS0E21ControlIndexResult initialControl{};
+    std::array<MASS0DB7PacketResult, 512> clearPackets{};
+    std::array<MASS0DF7ProbeResult, 32> endpointProbes{};
+    MASS0E21ControlIndexResult finalControl{};
+};
+
+// Boot helper 0x0E3A, with receiver readback supplied by the caller.
+// It models the two 256-index zeroing passes, the 32 0x0DF7 probes and
+// the initial/final 0x0E21 control/index writes. It never invents readback.
+class MASS0E3AInitializationProjection {
+public:
+    static MASS0E3AInitializationResult execute(
+        const MASS0E3AInitializationInput& input) noexcept {
+        MASS0E3AInitializationResult result{};
+        auto baseIndex = static_cast<std::uint8_t>(input.entryR7 & 0x01u);
+        baseIndex = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(baseIndex) << 4u) | (baseIndex >> 4u));
+        baseIndex = static_cast<std::uint8_t>(
+            (baseIndex >> 1u) | (static_cast<unsigned>(baseIndex) << 7u));
+
+        auto pageValue = static_cast<std::uint8_t>(
+            (input.page20Offset64 >> 1u) |
+            (static_cast<unsigned>(input.page20Offset64 & 0x01u) << 7u));
+        pageValue = static_cast<std::uint8_t>(pageValue - 1u);
+        pageValue = static_cast<std::uint8_t>(pageValue & 0x0fu);
+        pageValue = static_cast<std::uint8_t>(
+            (static_cast<unsigned>(pageValue) << 4u) | (pageValue >> 4u));
+        result.computedR7 = static_cast<std::uint8_t>(baseIndex + pageValue);
+        result.initialIndex = static_cast<std::uint8_t>(result.computedR7 + 2u);
+        result.finalIndex = static_cast<std::uint8_t>(result.computedR7 + 3u);
+        result.restoredP2Page = input.ram2D;
+        result.finalInternalBitE3 = !input.internalBitE3;
+
+        // 0x0E3A starts by clearing bit 0x0C, so the initial 0x0E21
+        // control write is always 0x40.
+        result.initialControl = MASS0E21ControlIndexWriter::build(
+            false, result.initialIndex);
+
+        // R5 is an eight-bit decrementing loop: 0, FF, FE, ... 01.
+        for (std::size_t pass = 0; pass < 2u; ++pass) {
+            const auto r4 = static_cast<std::uint8_t>(pass == 0u ? 0x00u : 0x80u);
+            for (std::size_t step = 0; step < 256u; ++step) {
+                const auto r5 = static_cast<std::uint8_t>(0u - step);
+                result.clearPackets[pass * 256u + step] =
+                    MASS0DB7PacketBuilder::build(r5, 0u, 0u, r4);
+            }
+        }
+
+        // After the second pass bit 0x0C is set. Each probe's 0x0DB7
+        // packet determines the next remembered phase for the next call.
+        auto phase = true;
+        for (std::size_t i = 0; i < result.endpointProbes.size(); ++i) {
+            auto& probe = result.endpointProbes[i];
+            probe = MASS0DF7ProbeProjection::execute(
+                static_cast<std::uint8_t>(i), phase, input.internalBitE4,
+                input.probePrePacketOffset2[i], input.probeReadback[i]);
+            phase = probe.outputPacket.setsInternalBit0C;
+        }
+        result.finalInternalBit0C = phase;
+        result.finalControl = MASS0E21ControlIndexWriter::build(
+            phase, result.finalIndex);
+        return result;
+    }
+};
+
 struct MASS1EDDCommandPacket {
     std::array<std::uint8_t, 4> bytes{};
 };

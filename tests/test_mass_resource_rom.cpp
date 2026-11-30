@@ -139,6 +139,68 @@ void testMASS1EDDRecordRouteDecoder() {
     assert(packet.setsInternalBit0C);
 }
 
+void testMASS0E3AInitializationProjection() {
+    MASS0E3AInitializationInput input{};
+    input.entryR7 = 0x01u;
+    input.page20Offset64 = 0x2bu;
+    input.ram2D = 0x29u;
+    input.internalBitE3 = false;
+    input.internalBitE4 = true;
+    for (std::size_t i = 0; i < input.probeReadback.size(); ++i) {
+        input.probePrePacketOffset2[i] = static_cast<std::uint8_t>(0x60u + i);
+        input.probeReadback[i] = {{
+            static_cast<std::uint8_t>(0x20u + i),
+            static_cast<std::uint8_t>(0x30u + i),
+            static_cast<std::uint8_t>(0x80u | (i & 0x07u))
+        }};
+    }
+
+    auto result = MASS0E3AInitializationProjection::execute(input);
+    assert(result.computedR7 == 0x48u);
+    assert(result.initialIndex == 0x4au && result.finalIndex == 0x4bu);
+    assert(result.restoredP2Page == 0x29u);
+    assert(result.finalInternalBitE3);
+    assert(result.initialControl.operationCount == 2u);
+    assert(result.initialControl.operations[0].offset == 0x03u);
+    assert(result.initialControl.operations[0].value == 0x40u);
+    assert(result.initialControl.operations[1].offset == 0x00u);
+    assert(result.initialControl.operations[1].value == 0x4au);
+    assert(result.clearPackets.size() == 512u);
+    assert((result.clearPackets[0].bytes ==
+            std::array<std::uint8_t, 4>{{0x00u, 0x00u, 0x00u, 0x00u}}));
+    assert((result.clearPackets[1].bytes ==
+            std::array<std::uint8_t, 4>{{0xffu, 0x00u, 0x00u, 0x00u}}));
+    assert((result.clearPackets[255].bytes ==
+            std::array<std::uint8_t, 4>{{0x01u, 0x00u, 0x00u, 0x00u}}));
+    assert((result.clearPackets[256].bytes ==
+            std::array<std::uint8_t, 4>{{0x00u, 0x00u, 0x00u, 0x80u}}));
+    assert((result.clearPackets[511].bytes ==
+            std::array<std::uint8_t, 4>{{0x01u, 0x00u, 0x00u, 0x80u}}));
+    assert(!result.clearPackets[255].setsInternalBit0C);
+    assert(result.clearPackets[256].setsInternalBit0C);
+
+    assert(result.endpointProbes.size() == 32u);
+    assert(result.endpointProbes[0].r5 == 0x0fu);
+    assert(result.endpointProbes[31].r5 == 0xffu);
+    assert(!result.endpointProbes[0].exchange.controlWriteRequired);
+    assert(result.endpointProbes[0].r3 == 0x70u);
+    assert(result.endpointProbes[0].r4 == 0x80u);
+    assert(result.finalInternalBit0C);
+    assert(result.finalControl.operationCount == 2u);
+    assert(result.finalControl.operations[0].offset == 0x03u);
+    assert(result.finalControl.operations[0].value == 0xc0u);
+    assert(result.finalControl.operations[1].offset == 0x00u);
+    assert(result.finalControl.operations[1].value == 0x4bu);
+    assert(result.readsAndDiscardsOffset0BeforeFinalIndex);
+
+    input.internalBitE4 = false;
+    result = MASS0E3AInitializationProjection::execute(input);
+    assert(result.endpointProbes[0].exchange.controlWriteRequired);
+    assert(result.endpointProbes[0].exchange.controlByte == 0x40u);
+    assert(!result.finalInternalBit0C);
+    assert(result.finalControl.operations[0].value == 0x40u);
+}
+
 void testMASS0DF7ProbeProjection() {
     const std::array<std::uint8_t, 3> readback0{{0x11u, 0x22u, 0x83u}};
     auto result = MASS0DF7ProbeProjection::execute(
@@ -2075,6 +2137,14 @@ void testMASSFirmwareEndpointSlotServiceProjection() {
     assert(!result.releaseCleanupTriggered);
     assert(result.status == MASSFirmwareEndpointServiceStatus::page80PostServiceMarker);
 
+    // 0x0C11 only sets bit 0x07 when the addressed record bit is one;
+    // a zero read must preserve an already-set software flag.
+    memory.write(0x09u, 0x90u, 0x00u);
+    input.internalBit07 = true;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.postServiceVisited);
+    assert(result.internalBit07);
+
 }
 
 void testMASSFirmwareEndpointSlotProjection() {
@@ -3313,6 +3383,7 @@ int main(int argc, char** argv) {
     testMASS1EDDRecordRouteDecoder();
     testMASS0DCEExchangeDecoder();
     testMASS0DF7ProbeProjection();
+    testMASS0E3AInitializationProjection();
     testMASS0E21ControlIndexWriter();
     testMASS2301ExternalTransferProjection();
     testMASS0DB7PacketBuilder();
