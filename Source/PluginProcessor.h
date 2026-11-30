@@ -7,6 +7,7 @@
 #include "MASSResourceROM.h"
 #include "SAM9407VoiceBackend.h"
 #include "TechnoX8032Machine.h"
+#include "MASSFirmwarePeripheralBridge.h"
 #include "TechnoXPanelControlEvents.h"
 #include <array>
 #include <atomic>
@@ -111,6 +112,7 @@ private:
     technox::MidiControlRouter midiControlRouter;
     std::unique_ptr<technox::IMASSVoiceBackend> voiceBackend;
     technox::MASSAudioEngine massEngine;
+    technox::MASSFirmwarePeripheralBridge firmwarePeripheralBridge;
     technox::PanelPartEditMailbox panelPartEditMailbox;
     technox::PanelSequencerPartEditMailbox panelSequencerPartEditMailbox;
     std::array<std::array<std::array<std::atomic<int>, 24>, 4>, 50> partValues{};
