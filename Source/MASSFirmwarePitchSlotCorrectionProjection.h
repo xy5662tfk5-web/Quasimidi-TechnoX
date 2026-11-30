@@ -6,9 +6,13 @@
 
 namespace technox {
 
-// Captured at the 0x1E4B guard/writeback boundary. These register values are
-// kept independent from the earlier 1C61 accumulator output because the
-// intervening correction path has not yet been completely proven.
+// Captured at the 0x1E4B guard/writeback boundary. IC4 routine 0x02D1
+// computes a per-slot two-byte indexed curve value and routine 0x0392 stores
+// it at XDATA[0x2000 + 2*slot] (high byte) and the following address (low byte).
+// For slot 0x0C those addresses are 0x2018/0x2019. The 1E4B/1E51 reader
+// consumes low then high and uses their OR only as a slot-write guard; it does
+// not turn this pair into an assumed DSP pitch register or frequency.
+
 struct MASSFirmwarePitchSlotCorrectionSnapshot {
     std::uint8_t xdata2018 = 0;
     std::uint8_t xdata2019 = 0;
