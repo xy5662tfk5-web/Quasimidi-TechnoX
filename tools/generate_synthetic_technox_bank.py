@@ -25,6 +25,7 @@ FRAMES_PER_PERFORMANCE = 6
 EXPECTED_ASSIGNMENTS = 76
 SAMPLE_RATE_DEFAULT = 22050
 ROOT_NOTE = 60
+DEFAULT_SUSTAIN_CYCLES = 1024  # ~3.9 s at C4; avoids the old 0.245 s buzzy loop.
 BANK_NAMES = ("A", "B", "C", "D")
 
 
@@ -220,28 +221,46 @@ def synthesize_pcm(bank: int, program: int, name: str, sample_rate: int,
         loop_end = attack_frames + loop_frames
         noise_table = [rng.uniform(-1.0, 1.0) for _ in range(loop_frames)]
         for i in range(loop_end + release_frames):
-            phase = 2.0 * math.pi * cycles * (i - attack_frames) / loop_frames
+            loop_position = i - attack_frames
+            phase = 2.0 * math.pi * cycles * loop_position / loop_frames
+            # Two complete, seam-safe timbre movements fit inside every loop.
+            # The old 64-cycle image repeated at ~4.1 Hz around C4 and sounded
+            # like a static test oscillator. Longer loops plus moving partial
+            # balance give sustained programs audible spectral motion.
+            motion_phase = 2.0 * math.pi * 2.0 * loop_position / loop_frames
+            motion = math.sin(motion_phase)
+            brightness = 0.68 + 0.27 * motion
+            moving_weights = [
+                weight * math.exp(-0.045 * harmonic * (1.0 - brightness))
+                for harmonic, weight in enumerate(weights, 1)
+            ]
+            slow_level = 0.965 + 0.035 * math.sin(motion_phase)
             if family == "pad":
-                value = harmonic_wave(phase + 0.035 * math.sin(phase * 0.5), family, weights, offsets)
-                value += 0.23 * harmonic_wave(phase * (1.0 + 1.0 / cycles), family, weights[:6], offsets[:6])
-                value += 0.025 * math.sin(phase * 0.125)
+                modulated_phase = phase + 0.035 * motion
+                value = harmonic_wave(modulated_phase, family, moving_weights, offsets)
+                value += 0.23 * harmonic_wave(
+                    phase * (1.0 + 1.0 / cycles) + 0.06 * motion,
+                    family, moving_weights[:6], offsets[:6]
+                )
+                value += 0.025 * math.sin(phase * 0.125 + 0.18 * motion)
             elif family == "choir":
                 formants = (0.4, 1.0, 0.85, 0.32, 0.62, 0.22, 0.14, 0.08, 0.06, 0.04, 0.02, 0.015, 0.01, 0.008)
                 value = sum(w * f * math.sin(phase * h + offsets[h - 1])
-                            for h, (w, f) in enumerate(zip(weights, formants), 1))
-                value += 0.07 * math.sin(phase * 2.0 + 0.015 * math.sin(phase))
+                            for h, (w, f) in enumerate(zip(moving_weights, formants), 1))
+                value += 0.07 * math.sin(phase * 2.0 + 0.015 * math.sin(phase) + 0.02 * motion)
             elif family == "bass":
-                value = harmonic_wave(phase, family, weights, offsets) + 0.28 * math.sin(phase * 0.5)
+                value = harmonic_wave(phase, family, moving_weights, offsets) + 0.28 * math.sin(phase * 0.5)
                 value = math.tanh(value * 1.5)
             elif family == "organ":
-                value = harmonic_wave(phase, family, weights, offsets)
-                value += 0.18 * math.sin(phase * 2.0 + offsets[0])
+                value = harmonic_wave(phase, family, moving_weights, offsets)
+                value += 0.18 * math.sin(phase * 2.0 + offsets[0] + 0.015 * motion)
             else:
-                value = harmonic_wave(phase, family, weights, offsets) + 0.08 * math.sin(phase * 2.0 + 0.3)
+                value = harmonic_wave(phase + 0.025 * motion, family, moving_weights, offsets) + 0.08 * math.sin(phase * 2.0 + 0.3 + 0.02 * motion)
                 if "303" in name.casefold() or "res" in name.casefold():
                     value = math.tanh(value * 2.3)
             if family in ("pad", "choir"):
-                value += noise_table[(i - attack_frames) % loop_frames] * 0.012
+                value += noise_table[(i - attack_frames) % loop_frames] * 0.018
+            value *= slow_level
             if i < attack_frames:
                 progress = i / float(attack_frames)
                 envelope = 0.035 + 0.965 * (progress ** (1.6 if family == "pad" else 0.9))
@@ -260,7 +279,7 @@ def synthesize_pcm(bank: int, program: int, name: str, sample_rate: int,
 
 def build_synthetic_bank(sysex_path: Path, catalog_path: Path, output_dir: Path,
                          all_512: bool = False, sample_rate: int = SAMPLE_RATE_DEFAULT,
-                         sustain_cycles: int = 64) -> dict:
+                         sustain_cycles: int = DEFAULT_SUSTAIN_CYCLES) -> dict:
     if not 4000 <= sample_rate <= 192000:
         raise SyntheticBankError("sample rate must be in 4000..192000 Hz")
     raw_sysex = read_sys_ex(sysex_path)
@@ -302,6 +321,7 @@ def build_synthetic_bank(sysex_path: Path, catalog_path: Path, output_dir: Path,
                     "loop_mode": loop_mode,
                     "source_name": "B{}_P{:03d}_{}.synthetic".format(bank, program, name),
                     "program_name": name, "source_type": "synthetic-placeholder",
+                    "synthesis_profile": family_for(name),
                 })
 
         byte_count = waveform_tmp.stat().st_size
@@ -319,6 +339,7 @@ def build_synthetic_bank(sysex_path: Path, catalog_path: Path, output_dir: Path,
                 "kind": "synthetic-placeholder-not-rom",
                 "generator": "generate_synthetic_technox_bank.py",
                 "sample_rate_hz": sample_rate, "root_note": ROOT_NOTE,
+                "sustain_cycles": sustain_cycles,
                 "source_performance_sysex_sha256": sysex_hash,
                 "factory_performance_count": EXPECTED_PERFORMANCES,
                 "factory_part_assignment_count": assignment_count,
@@ -342,6 +363,7 @@ def build_synthetic_bank(sysex_path: Path, catalog_path: Path, output_dir: Path,
     (output_dir / "README.txt").write_text(
         "TechnoX synthetic audition bank\n\n"
         "This is newly generated placeholder PCM, not a waveform-ROM dump and not authentic factory audio.\n"
+        "Sustained programs use long, slowly evolving loops (default 1024 cycles at C4).\n"
         "IC4, IC51, the 3140 SysEx and original Performance data are not modified.\n\n"
         "Install waveforms.raw and sample_map.json in:\n"
         "  ~/Library/Application Support/Quasimidi TechnoX/SampleBank/\n"
@@ -374,7 +396,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--all-512", action="store_true",
                         help="generate all 512 program identities instead of the 76 factory-used pairs")
     parser.add_argument("--sample-rate", type=int, default=SAMPLE_RATE_DEFAULT)
-    parser.add_argument("--sustain-cycles", type=int, default=64)
+    parser.add_argument("--sustain-cycles", type=int, default=DEFAULT_SUSTAIN_CYCLES)
     args = parser.parse_args(argv)
     try:
         report = build_synthetic_bank(args.sysex, args.catalog, args.output_dir,
