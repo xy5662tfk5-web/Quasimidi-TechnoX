@@ -1360,6 +1360,13 @@ int main(int argc, char** argv) {
         }
 
         TechnoX8032Machine firmwareMachine;
+        auto firmwareCommandBackend =
+            std::make_unique<technox::SAM9407VoiceBackend>();
+        auto firmwareCommandEngine =
+            std::make_unique<technox::MASSAudioEngine>(firmwareCommandBackend.get());
+        technox::MASSFirmwarePeripheralBridge firmwareCommandBridge(
+            *firmwareCommandEngine);
+        firmwareMachine.setSoundHostPeripheral(&firmwareCommandBridge);
         assert(firmwareMachine.loadIC4Rom(realRom.data(), realRom.size()));
         if (!realIC51.empty())
             assert(firmwareMachine.loadIC51Rom(realIC51.data(), realIC51.size()));
@@ -3701,6 +3708,8 @@ int main(int argc, char** argv) {
         firmwareMachine.clearInstructionWatchForTesting();
         firmwareMachine.clearExecutionTraceForTesting();
         const auto secondNotePacketStart = firmwareMachine.soundCommandPacketCount();
+        const auto secondNoteBackendPacketStart =
+            firmwareCommandBackend->firmwareCommandPacketCount();
         const auto secondNote1848CallStart = firmwareMachine.watchedCallCount(0x1848u);
         const auto secondNoteBulkEntryStart = firmwareMachine.watchedCallCount(0x0e3au);
         const auto secondNoteBulkCallerStart = firmwareMachine.watchedCallCount(0x26a2u);
@@ -3763,6 +3772,43 @@ int main(int argc, char** argv) {
         const auto secondNotePacketCount =
             firmwareMachine.soundCommandPacketCount() - secondNotePacketStart;
         assert(secondNotePacketCount == 549u);
+
+        // The production peripheral bridge must forward the same completed
+        // 0,1,2,3 transactions observed by the 8032 packet trace. Compare all
+        // five event packets plus the 544-packet firmware sweep, including
+        // each byte's bus context; no DSP command meaning is inferred here.
+        assert(firmwareCommandBackend->firmwareCommandPacketCount() -
+               secondNoteBackendPacketStart == secondNotePacketCount);
+        for (std::size_t i = 0; i < secondNotePacketCount; ++i) {
+            const auto& machinePacket = firmwareMachine.soundCommandPacketAt(
+                secondNotePacketStart + i);
+            const auto* backendPacket =
+                firmwareCommandBackend->firmwareCommandPacketAt(
+                    secondNoteBackendPacketStart + i);
+            assert(backendPacket != nullptr);
+            assert(backendPacket->bytes == machinePacket.bytes);
+            assert(backendPacket->returnPC == machinePacket.returnPC);
+            assert(backendPacket->machineCycle == machinePacket.machineCycle);
+            for (std::size_t byte = 0; byte < machinePacket.byteContext.size(); ++byte) {
+                const auto& machineContext = machinePacket.byteContext[byte];
+                const auto& backendContext = backendPacket->byteContext[byte];
+                assert(backendContext.instructionPC == machineContext.instructionPC);
+                assert(backendContext.machineCycle == machineContext.machineCycle);
+                assert(backendContext.deviceIndex == machineContext.deviceIndex);
+                assert(backendContext.port2 == machineContext.port2);
+                assert(backendContext.port3 == machineContext.port3);
+                assert(backendContext.soundBusMode == machineContext.soundBusMode);
+                assert(backendContext.ic51Selected == machineContext.ic51Selected);
+                assert(backendContext.soundDeviceResetReleased ==
+                       machineContext.soundDeviceResetReleased);
+            }
+        }
+        std::printf("IC4->M.A.S.S. atomic packet bridge: packets=%zu backend-delta=%llu parity=exact\n",
+                    secondNotePacketCount,
+                    static_cast<unsigned long long>(
+                        firmwareCommandBackend->firmwareCommandPacketCount() -
+                        secondNoteBackendPacketStart));
+
         std::printf("NOTE64-BULK-CALLS vel100: 0E3A=%llu 26A2=%llu 0E21=%llu 0DF7=%llu\n",
             static_cast<unsigned long long>(firmwareMachine.watchedCallCount(0x0e3au) - secondNoteBulkEntryStart),
             static_cast<unsigned long long>(firmwareMachine.watchedCallCount(0x26a2u) - secondNoteBulkCallerStart),
