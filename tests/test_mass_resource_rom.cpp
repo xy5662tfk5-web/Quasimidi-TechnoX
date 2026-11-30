@@ -1368,6 +1368,7 @@ void testOriginalVoiceProgramRuntime(
             MASSFirmwarePacketPlan ignored{};
             if (!runtime.stageNextCommand(4, false, packetState, ignored))
                 break;
+            while (runtime.consumeQueuedPacket(4)) {}
         }
         const auto cursorBefore = runtime.commandCursor(4, false);
         MASSFirmwarePacketPlan deferred{};
