@@ -264,6 +264,23 @@ int main(int argc, char** argv) {
     constexpr std::array<std::uint8_t, 4> expectedBridgeRegisterWrites{{
         0x2au, 0x12u, 0x34u, 0x56u
     }};
+    assert(bridgeBackend->firmwareCommandPacketCount() == 1u);
+    const auto* bridgedCommandPacket = bridgeBackend->firmwareCommandPacketAt(0u);
+    assert(bridgedCommandPacket != nullptr);
+    assert(bridgedCommandPacket->bytes == expectedBridgeRegisterWrites);
+    assert(bridgedCommandPacket->byteContext[0].soundBusMode == 0x01u);
+    assert(bridgedCommandPacket->byteContext[1].soundBusMode == 0x01u);
+    assert(bridgedCommandPacket->byteContext[2].soundBusMode == 0x01u);
+    assert(bridgedCommandPacket->byteContext[3].soundBusMode == 0x01u);
+    assert(bridgedCommandPacket->machineCycle >=
+           bridgedCommandPacket->byteContext[3].machineCycle);
+
+    // A discontinuous register sequence remains a pair of raw byte events,
+    // not a falsely assembled four-byte command transaction.
+    bridgeMachine->writeExternal(0x8000u, 0xa1u);
+    bridgeMachine->writeExternal(0x8002u, 0xc3u);
+    assert(bridgeBackend->firmwareCommandPacketCount() == 1u);
+
     std::array<bool, 4> bridgeRegisterWritesSeen{};
     std::array<bool, 7> bridgeKindsSeen{};
     bool mode2FF10MemoryWriteSeen = false;
