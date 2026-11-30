@@ -70,6 +70,12 @@ struct MASSFirmwarePacketPlan {
     std::uint8_t recordOffset = 0;
     std::array<std::uint8_t, 4> recordBytes{};
 
+    // Common 0x19C2 continuation: RAM[0x2B] increments and RAM[0x2E]
+    // advances by one eight-byte destination-record stride.
+    bool advancesRecordWalker = false;
+    std::uint8_t nextRam2B = 0;
+    std::uint8_t nextRam2E = 0;
+
     bool finalInternalBit0C = false;
 
     bool ready() const noexcept {
@@ -82,6 +88,15 @@ struct MASSFirmwarePacketPlan {
 // packetization layer only: pitch records still require their full 1C61/
 // pitch-handler snapshot, and no output packet is assigned SAM9407 semantics.
 class MASSFirmwareResourceCommandPlanner {
+private:
+    static void projectRecordWalkerAdvance(
+        MASSFirmwarePacketPlan& plan,
+        const MASSFirmwareCommandBoundaryState& state) noexcept {
+        plan.advancesRecordWalker = true;
+        plan.nextRam2B = static_cast<std::uint8_t>(state.ram2B + 1u);
+        plan.nextRam2E = static_cast<std::uint8_t>(state.ram2E + 8u);
+    }
+
 public:
     static MASSFirmwarePacketPlan plan(
         const MASSResourceCommand& command,
@@ -110,6 +125,7 @@ public:
                         result.recordBytes = {{
                             0x38u, command.bytes[1], command.bytes[2], command.bytes[3]
                         }};
+                        projectRecordWalkerAdvance(result, state);
                         result.status = MASSFirmwarePacketPlanStatus::recordWriteReady;
                         return result;
                     }
@@ -119,6 +135,7 @@ public:
                     // is emitted before the common 0x19C2 record stride.
                     if ((command.bytes[3] & 0x08u) != 0u)
                         return result;
+                    projectRecordWalkerAdvance(result, state);
                     result.status = MASSFirmwarePacketPlanStatus::streamAdvanceOnly;
                     return result;
                 }
@@ -128,6 +145,7 @@ public:
                     return result;
 
                 if (state.flag08) {
+                    projectRecordWalkerAdvance(result, state);
                     result.status =
                         MASSFirmwarePacketPlanStatus::extendedBranchSuppressed;
                     return result;
@@ -137,6 +155,7 @@ public:
                         command, state.ram2B, false, packet))
                     return result;
                 appendTransportPacket(result, packet);
+                projectRecordWalkerAdvance(result, state);
                 result.status = MASSFirmwarePacketPlanStatus::ready;
                 return result;
             }

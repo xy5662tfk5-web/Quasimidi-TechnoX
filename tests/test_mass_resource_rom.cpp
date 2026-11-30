@@ -1365,6 +1365,9 @@ void testOriginalVoiceProgramRuntime(
             assert(runtime.stageNextCommand(4, true, recordState, recordPlan));
             assert(recordPlan.status == MASSFirmwarePacketPlanStatus::recordWriteReady);
             assert(recordPlan.writesRecord && recordPlan.packetCount == 0u);
+            assert(recordPlan.advancesRecordWalker);
+            assert(recordPlan.nextRam2B == 0x01u);
+            assert(recordPlan.nextRam2E == 0x06u);
             assert((recordPlan.recordBytes == std::array<std::uint8_t, 4>{{
                 0x38u, sourceCommand.bytes[1], sourceCommand.bytes[2], sourceCommand.bytes[3]
             }}));
@@ -1810,11 +1813,15 @@ void testFirmwareResourceCommandPlanner() {
     state.flag08 = false;
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
     assert(plan.ready() && plan.packetCount == 1u);
+    assert(plan.advancesRecordWalker);
+    assert(plan.nextRam2B == 0x41u && plan.nextRam2E == 0x98u);
     assert((plan.packets[0].bytes ==
             std::array<std::uint8_t, 4>{{0x40u, 0xa1u, 0xb2u, 0x05u}}));
     state.flag08 = true;
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
     assert(plan.status == MASSFirmwarePacketPlanStatus::extendedBranchSuppressed);
+    assert(plan.advancesRecordWalker);
+    assert(plan.nextRam2B == 0x41u && plan.nextRam2E == 0x98u);
 
     command = {};
     command.kind = MASSResourceCommandKind::fourByteCommand;
@@ -1857,6 +1864,8 @@ void testFirmwareResourceCommandPlanner() {
     plan = MASSFirmwareResourceCommandPlanner::plan(command, state);
     assert(plan.status == MASSFirmwarePacketPlanStatus::streamAdvanceOnly);
     assert(plan.packetCount == 0u && !plan.writesRecord);
+    assert(plan.advancesRecordWalker);
+    assert(plan.nextRam2B == 0x41u && plan.nextRam2E == 0x98u);
 
     // Flag 0x0A routes 0x1C2B to 0x1BEF: [0x38,R2,R3,R4] is written
     // into the selected page at RAM[0x2E]. Byte +3 bit 3 is ignored here.
@@ -1866,6 +1875,8 @@ void testFirmwareResourceCommandPlanner() {
     assert(plan.status == MASSFirmwarePacketPlanStatus::recordWriteReady);
     assert(plan.packetCount == 0u && plan.writesRecord);
     assert(plan.recordPage == 0x35u && plan.recordOffset == 0x90u);
+    assert(plan.advancesRecordWalker);
+    assert(plan.nextRam2B == 0x41u && plan.nextRam2E == 0x98u);
     assert((plan.recordBytes ==
             std::array<std::uint8_t, 4>{{0x38u, 0x11u, 0x22u, 0xf8u}}));
     state.flag0A = false;
