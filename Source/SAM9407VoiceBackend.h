@@ -53,6 +53,31 @@ struct SAM9407SampleMapEntry {
     std::uint8_t layer = 0;
 };
 
+enum class MASSFirmwarePeripheralEventKind : std::uint8_t {
+    hostRegisterRead,
+    hostRegisterWrite,
+    ff10Read,
+    ff10Write,
+    externalMemoryRead,
+    externalMemoryWrite,
+    busControlState
+};
+
+// Bounded, raw transport observation captured from the live IC4 bridge.
+// It is diagnostic evidence, not a decoded SAM9407 register command.
+struct MASSFirmwarePeripheralEvent {
+    std::uint64_t sequence = 0;
+    MASSFirmwarePeripheralEventKind kind =
+        MASSFirmwarePeripheralEventKind::hostRegisterWrite;
+    MASSFirmwareHostBusContext context{};
+    std::uint16_t addressOrRegister = 0;
+    std::uint8_t value = 0;
+    std::uint8_t previousPort2 = 0xffu;
+    std::uint8_t previousPort3 = 0xffu;
+    std::uint8_t previousSoundBusMode = 0;
+    bool responseProvided = false;
+};
+
 class SAM9407VoiceBackend final : public IMASSVoiceBackend {
 public:
     static constexpr std::size_t kMaximumSampleMappings = 2048;
@@ -129,6 +154,98 @@ public:
                 return false;
         }
         return true;
+    }
+
+    static constexpr std::size_t kMaximumFirmwarePeripheralEvents = 2048u;
+
+    std::uint64_t firmwarePeripheralEventCount() const noexcept {
+        return firmwarePeripheralEventCount_;
+    }
+
+    const MASSFirmwarePeripheralEvent* firmwarePeripheralEventAt(
+        std::uint64_t sequence) const noexcept {
+        if (sequence >= firmwarePeripheralEventCount_ ||
+            firmwarePeripheralEventCount_ - sequence >
+                kMaximumFirmwarePeripheralEvents)
+            return nullptr;
+        const auto& event = firmwarePeripheralEvents_[
+            static_cast<std::size_t>(sequence % kMaximumFirmwarePeripheralEvents)];
+        return event.sequence == sequence ? &event : nullptr;
+    }
+
+    // This backend presently observes the live IC4 transport but does not
+    // claim a confirmed DSP register map. Returning false preserves the
+    // machine's pre-existing read path until a real device model is supplied.
+    bool tryReadFirmwareHostRegister(
+        const MASSFirmwareHostBusContext& context,
+        std::uint8_t registerIndex,
+        std::uint8_t& value) noexcept override {
+        value = 0xffu;
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::hostRegisterRead,
+            context, registerIndex, value, false);
+        return false;
+    }
+
+    void writeFirmwareHostRegister(
+        const MASSFirmwareHostBusContext& context,
+        std::uint8_t registerIndex,
+        std::uint8_t value) noexcept override {
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::hostRegisterWrite,
+            context, registerIndex, value, true);
+    }
+
+    bool tryReadFirmwareFF10DataPort(
+        const MASSFirmwareHostBusContext& context,
+        std::uint8_t& value) noexcept override {
+        value = 0xffu;
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::ff10Read,
+            context, 0xff10u, value, false);
+        return false;
+    }
+
+    void writeFirmwareFF10DataPort(
+        const MASSFirmwareHostBusContext& context,
+        std::uint8_t value) noexcept override {
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::ff10Write,
+            context, 0xff10u, value, true);
+    }
+
+    bool tryReadFirmwareExternalSoundMemory(
+        const MASSFirmwareHostBusContext& context,
+        std::uint16_t address,
+        std::uint8_t& value) noexcept override {
+        value = 0xffu;
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::externalMemoryRead,
+            context, address, value, false);
+        return false;
+    }
+
+    void writeFirmwareExternalSoundMemory(
+        const MASSFirmwareHostBusContext& context,
+        std::uint16_t address,
+        std::uint8_t value) noexcept override {
+        recordFirmwarePeripheralEvent(
+            MASSFirmwarePeripheralEventKind::externalMemoryWrite,
+            context, address, value, true);
+    }
+
+    void onFirmwareBusControlState(
+        const MASSFirmwareHostBusContext& context,
+        std::uint8_t previousPort2,
+        std::uint8_t previousPort3,
+        std::uint8_t previousSoundBusMode) noexcept override {
+        MASSFirmwarePeripheralEvent event{};
+        event.kind = MASSFirmwarePeripheralEventKind::busControlState;
+        event.context = context;
+        event.previousPort2 = previousPort2;
+        event.previousPort3 = previousPort3;
+        event.previousSoundBusMode = previousSoundBusMode;
+        recordFirmwarePeripheralEvent(event);
     }
 
     void setProgramCatalog(const MASSResourceProgramCatalog* catalog) noexcept override {
@@ -304,6 +421,29 @@ public:
     }
 
 private:
+    void recordFirmwarePeripheralEvent(
+        MASSFirmwarePeripheralEventKind kind,
+        const MASSFirmwareHostBusContext& context,
+        std::uint16_t addressOrRegister,
+        std::uint8_t value,
+        bool responseProvided) noexcept {
+        MASSFirmwarePeripheralEvent event{};
+        event.kind = kind;
+        event.context = context;
+        event.addressOrRegister = addressOrRegister;
+        event.value = value;
+        event.responseProvided = responseProvided;
+        recordFirmwarePeripheralEvent(event);
+    }
+
+    void recordFirmwarePeripheralEvent(
+        MASSFirmwarePeripheralEvent event) noexcept {
+        event.sequence = firmwarePeripheralEventCount_;
+        firmwarePeripheralEvents_[static_cast<std::size_t>(
+            firmwarePeripheralEventCount_ % kMaximumFirmwarePeripheralEvents)] = event;
+        ++firmwarePeripheralEventCount_;
+    }
+
     struct SampleLayerState {
         bool active = false;
         bool released = false;
@@ -323,6 +463,9 @@ private:
 
     std::array<SAM9407SampleMapEntry, kMaximumSampleMappings> sampleMap_{};
     std::size_t sampleMapCount_ = 0;
+    std::array<MASSFirmwarePeripheralEvent, kMaximumFirmwarePeripheralEvents>
+        firmwarePeripheralEvents_{};
+    std::uint64_t firmwarePeripheralEventCount_ = 0;
     std::array<VoiceState, VoiceManager::kVoiceCount> voices_{};
     MASSOriginalVoiceProgramRuntime programRuntime_{};
     const MASSWaveformMemoryView* waveformMemory_ = nullptr;
