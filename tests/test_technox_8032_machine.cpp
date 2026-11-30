@@ -6315,14 +6315,14 @@ int main(int argc, char** argv) {
                 auto& registers =
                     firmwareMachine.cpuForTesting().registersForTesting();
                 registers.a = static_cast<std::uint8_t>(registers.a | 0x04u);
-                assert(firmwareMachine.step() == MCS51StepResult::executed);
+                assert(firmwareMachine.step() == technox::MCS51StepResult::executed);
                 // JNB ACC.2 must fall through to the multi-packet block.
                 assert(firmwareMachine.cpu().registers().pc == 0x2095u);
                 forcedNote72Acc2Set = true;
             } else {
                 if (pc >= 0x20ccu && pc <= 0x210bu)
                     sawNote72MultiPacketWriter = true;
-                assert(firmwareMachine.step() == MCS51StepResult::executed);
+                assert(firmwareMachine.step() == technox::MCS51StepResult::executed);
             }
             ++note72Acc2SetInstructions;
         }
