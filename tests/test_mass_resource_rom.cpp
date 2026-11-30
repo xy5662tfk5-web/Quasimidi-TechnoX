@@ -7,6 +7,7 @@
 #include "../Source/MASSFirmwarePitchSlotCorrectionProjection.h"
 #include "../Source/MASSFirmwareResourceCommandPlanner.h"
 #include "../Source/MASSFirmwareEndpointSlotProjection.h"
+#include "../Source/MASSFirmwareEndpointSlotServiceProjection.h"
 #include "../Source/BasicMASSVoiceBackend.h"
 
 #include <algorithm>
@@ -982,22 +983,26 @@ void testMASS1848Arithmetic() {
     const auto ordinary = MASS1848Arithmetic::execute(0x01, 0x4d, 0x5d);
     assert(ordinary.value == 0x5d && !ordinary.carryOut &&
            !ordinary.overflow && !ordinary.saturated);
+    assert(ordinary.bRegister == 0x00u);
 
     // A set ACC.7 causes sign normalization; each XCH is followed by a
     // fresh test of the current accumulator sign bit.
     const auto signedInputs = MASS1848Arithmetic::execute(0x20, 0x70, 0xf0);
     assert(signedInputs.value == 0xed && signedInputs.carryOut &&
            !signedInputs.overflow && !signedInputs.saturated);
+    assert(signedInputs.bRegister == 0x9cu);
 
     // Signed overflow with no carry saturates upward to 0x7F.
     const auto clampPositive = MASS1848Arithmetic::execute(0x7f, 0x7f, 0x7f);
     assert(clampPositive.value == 0x7f && !clampPositive.carryOut &&
            clampPositive.overflow && clampPositive.saturated);
+    assert(clampPositive.bRegister == 0x82u);
 
     // Signed overflow with carry saturates downward to 0x81.
     const auto clampNegative = MASS1848Arithmetic::execute(0x80, 0x81, 0x81);
     assert(clampNegative.value == 0x81 && clampNegative.carryOut &&
            clampNegative.overflow && clampNegative.saturated);
+    assert(clampNegative.bRegister == 0x81u);
 
     // The live IC4 path at 0x2089..0x208E turns the second 0x1848
     // accumulator result into the R3/R4 fields used by the command builder.
@@ -1729,6 +1734,100 @@ void testResourceSelectionRecordParser() {
 }
 
 
+
+
+void testMASSFirmwareEndpointSlotServiceProjection() {
+    MASSFirmwareXDataPageMemory memory;
+    MASSFirmwareEndpointServiceInput input{};
+    input.page = 0x29u;
+    input.slotBase = 0x90u;
+    input.ram2B = 0x42u;
+    input.ram30 = 0x05u;
+    input.bRegister = 0x33u;
+    input.internalBit09 = false;
+
+    // Empty +4/+3 and no E6/bit-09: the routine reads the slot but emits nothing.
+    memory.clear(0u);
+    memory.write(0x29u, 0x91u, 0x24u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x92u, 0x00u);
+    MASSFirmwareEndpointServiceResult result{};
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::returnedWithoutUpdate);
+    assert(result.f0 == 0x24u && result.bRegister == 0x33u);
+    assert(!result.called1848 && !result.packetReady);
+
+    // +4 nonzero and page-20 compare mismatch calls 0x1848 with
+    // A=page20 byte, B=slot+4, R2=slot+1. This sets bit 09; +3=0 then
+    // selects the 0x0A9D -> 0x0B3F short packet path.
+    memory.clear(0u);
+    memory.write(0x29u, 0x91u, 0x20u);
+    memory.write(0x29u, 0x94u, 0x40u);
+    memory.write(0x29u, 0x97u, 0x55u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x92u, 0x00u);
+    memory.write(0x20u, 0x45u, 0x40u);
+    input.internalBit0D = true;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    const auto expected1848 = MASS1848Arithmetic::execute(0x40u, 0x40u, 0x20u);
+    assert(result.comparedSlotPlusSeven && result.comparisonMismatch);
+    assert(result.called1848 && result.internalBit09 == false);
+    assert(result.f0 == expected1848.value);
+    assert(result.bRegister == expected1848.bRegister);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80PacketReady);
+    assert(result.packetReady);
+    assert(result.packet.bytes[0] == 0x42u);
+    assert(result.packet.bytes[3] == 0x80u);
+
+    // The 0x0AAF route uses slot[+2]&0x0C to select R0, the incoming B
+    // through MUL AB, then compares the selected page byte against slot +6.
+    memory.clear(0u);
+    memory.write(0x29u, 0x91u, 0x24u);
+    memory.write(0x29u, 0x92u, 0x0cu);
+    memory.write(0x29u, 0x93u, 0x12u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x96u, 0x15u);
+    memory.write(0x29u, 0x1cu, 0x16u);
+    input.bRegister = 0x35u;
+    input.internalBit09 = true;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.r0 == 0x1cu);
+    assert(result.wroteSlotPlusSix && memory.read(0x29u, 0x96u) == 0x16u);
+    assert(result.called1848);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80PacketReady);
+
+    // +2 bit 6 routes through 0x0AF3. The selected page bytes are transformed
+    // through XCHD and two MUL AB stages before the shared 0x0B3F handoff.
+    memory.clear(0u);
+    memory.write(0x29u, 0x91u, 0x40u);
+    memory.write(0x29u, 0x92u, 0x40u);
+    memory.write(0x29u, 0x93u, 0x00u);
+    memory.write(0x29u, 0x94u, 0x00u);
+    memory.write(0x29u, 0x35u, 0x20u);
+    memory.write(0x29u, 0x34u, 0x12u);
+    memory.write(0x29u, 0x33u, 0x34u);
+    memory.write(0x29u, 0x32u, 0xa0u);
+    memory.write(0x29u, 0xfbu, 0x80u);
+    input.bRegister = 0x22u;
+    input.internalBit09 = false;
+    input.directByte03 = 0x05u;
+    input.internalBit0D = false;
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.usedExtendedSlotPath);
+    assert(result.directByte4A == 0x20u);
+    assert(result.directByte03 == 0x00u);
+    assert(result.r2 == 0x80u && result.r3 == 0xd6u && result.r4 == 0x00u);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80ExtendedSlotPacketReady);
+    assert(result.packetReady);
+    assert((result.packet.bytes == std::array<std::uint8_t, 4>{{0x42u, 0x80u, 0xd6u, 0x00u}}));
+
+    // Slot status bit 2 selects the 0x0B5C direct page-80 path, never 0x0DB7.
+    memory.write(0x29u, 0x90u, 0x04u);
+    result = MASSFirmwareEndpointSlotServiceProjection::execute(memory, input);
+    assert(result.status == MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite);
+    assert(result.page80DirectPath && !result.packetReady);
+}
 
 void testMASSFirmwareEndpointSlotProjection() {
     std::array<std::uint8_t, MASSFirmwareROMView::kMinimumImageSize> firmwareBytes{};
@@ -2924,6 +3023,7 @@ int main(int argc, char** argv) {
     testResourceSelectionRecordParser();
     testFirmwareXDataPageMemory();
     testMASSFirmwareEndpointSlotProjection();
+    testMASSFirmwareEndpointSlotServiceProjection();
     testFirmwareResourceCommandPlanner();
     testCommandRegisterFieldDecoders();
     testMultiParameterPacketSequenceBuilder();

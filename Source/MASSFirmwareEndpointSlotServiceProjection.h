@@ -1,0 +1,292 @@
+#pragma once
+
+#include "MASSFirmwareEndpointSlotProjection.h"
+#include "MASSResourceROM.h"
+
+#include <cstdint>
+
+namespace technox {
+
+// Outcomes at the observed 0x0A57/0x0AAF/0x0AF3/0x0B3F boundaries.
+// "directPage80Path" is intentionally a separate outcome from 0x0DB7;
+// its read/modify/write protocol is not a mailbox packet.
+enum class MASSFirmwareEndpointServiceStatus : std::uint8_t {
+    returnedWithoutUpdate,
+    page80DirectReadModifyWrite,
+    page80PacketReady,
+    page80ExtendedSlotPacketReady,
+    page80PostServiceMarker,
+    page80PostServiceRelease,
+    malformedInput
+};
+
+struct MASSFirmwareEndpointServiceInput {
+    std::uint8_t page = 0;
+    std::uint8_t slotBase = 0;
+    std::uint8_t ram2B = 0;
+    std::uint8_t ram30 = 0;
+
+    // B enters 0x0A57 from the caller. The common 0x0D80 path leaves the
+    // high byte from its second MUL AB here; a prior 0x1848 can replace it.
+    std::uint8_t bRegister = 0;
+
+    bool internalBit09 = false;
+    bool internalBit0D = false;
+    bool internalBit0A = false;
+    std::uint8_t directByte03 = 0;
+    std::uint8_t directByte04 = 0;
+    std::uint8_t slotIdentifierByteOffset = 0x44u;
+};
+
+struct MASSFirmwareEndpointServiceResult {
+    MASSFirmwareEndpointServiceStatus status =
+        MASSFirmwareEndpointServiceStatus::malformedInput;
+
+    std::uint8_t f0 = 0;
+    std::uint8_t bRegister = 0;
+    std::uint8_t r0 = 0;
+    std::uint8_t r2 = 0;
+    std::uint8_t r3 = 0;
+    std::uint8_t r4 = 0;
+    std::uint8_t r5 = 0;
+    std::uint8_t directByte03 = 0;
+    std::uint8_t directByte04 = 0;
+    std::uint8_t directByte4A = 0;
+    std::uint8_t computedPage80ByteOffset = 0;
+    std::uint8_t computedPage80PageOffset = 0;
+
+    bool comparedSlotPlusSeven = false;
+    bool comparisonMismatch = false;
+    bool called1848 = false;
+    bool wroteSlotPlusSix = false;
+    bool internalBit09 = false;
+    bool internalBit07 = false;
+    bool usedExtendedSlotPath = false;
+    bool page80DirectPath = false;
+    bool packetReady = false;
+
+    MASS1848Result last1848{};
+    MASS0DB7PacketResult packet{};
+};
+
+// Executes the byte-level slot service following the 0x0D80 update.
+// This is deliberately a firmware-state projection, not a sound-chip model.
+class MASSFirmwareEndpointSlotServiceProjection {
+public:
+    static MASSFirmwareEndpointServiceResult execute(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointServiceInput& input) noexcept {
+        MASSFirmwareEndpointServiceResult result{};
+        result.f0 = memory.read(input.page, add(input.slotBase, 1u));
+        result.bRegister = input.bRegister;
+        result.internalBit09 = input.internalBit09;
+        result.directByte03 = input.directByte03;
+        result.directByte04 = input.directByte04;
+
+        const auto slot4 = memory.read(input.page, add(input.slotBase, 4u));
+        if (slot4 != 0u) {
+            const auto compareOffset = static_cast<std::uint8_t>(
+                0x40u + input.ram30);
+            const auto page20Value = memory.read(0x20u, compareOffset);
+            const auto slot7 = memory.read(input.page, add(input.slotBase, 7u));
+            result.comparedSlotPlusSeven = true;
+            result.comparisonMismatch = (page20Value != slot7);
+            if (result.comparisonMismatch) {
+                result.last1848 = MASS1848Arithmetic::execute(
+                    page20Value, slot4, result.f0);
+                result.called1848 = true;
+                result.f0 = result.last1848.value;
+                result.bRegister = result.last1848.bRegister;
+                result.internalBit09 = true;
+            }
+        }
+
+        const auto slot3 = memory.read(input.page, add(input.slotBase, 3u));
+        if (slot3 != 0u) {
+            // 0x0AAF: R2=F0; R0=((slot+2 & 0x0C) RL)+4.
+            const auto slot2 = memory.read(input.page, add(input.slotBase, 2u));
+            const auto masked = static_cast<std::uint8_t>(slot2 & 0x0cu);
+            const auto rotated = rotateLeft(masked);
+            result.r0 = static_cast<std::uint8_t>(rotated + 4u);
+            result.r2 = result.f0;
+
+            auto multiplier = slot3;
+            if ((multiplier & 0x80u) != 0u) {
+                multiplier = static_cast<std::uint8_t>(0u - multiplier);
+                if (multiplier == 0x80u)
+                    multiplier = static_cast<std::uint8_t>(multiplier - 1u);
+            }
+            const auto product = static_cast<std::uint16_t>(
+                static_cast<unsigned>(multiplier) * result.bRegister);
+            result.bRegister = static_cast<std::uint8_t>(product >> 8u);
+            result.r2 = static_cast<std::uint8_t>(
+                static_cast<unsigned>(result.r2) - result.bRegister);
+
+            result.f0 = memory.read(input.page, add(input.slotBase, 3u));
+            result.r3 = memory.read(input.page, add(input.slotBase, 6u));
+            const auto externalByte = memory.read(input.page, result.r0);
+            if (externalByte != result.r3) {
+                result.internalBit09 = true;
+                memory.write(input.page, add(input.slotBase, 6u), externalByte);
+                result.wroteSlotPlusSix = true;
+            }
+
+            result.last1848 = MASS1848Arithmetic::execute(
+                externalByte, result.f0, result.r2);
+            result.called1848 = true;
+            result.f0 = result.last1848.value;
+            result.bRegister = result.last1848.bRegister;
+
+            const auto slot2After = memory.read(input.page, add(input.slotBase, 2u));
+            if ((slot2After & 0x40u) != 0u)
+                return executeExtended(memory, input, result);
+            if (result.internalBit09)
+                return prepareShortPacket(memory, input, result);
+            result.status = MASSFirmwareEndpointServiceStatus::returnedWithoutUpdate;
+            return result;
+        }
+
+        const auto slot2 = memory.read(input.page, add(input.slotBase, 2u));
+        if ((slot2 & 0x40u) != 0u)
+            return executeExtended(memory, input, result);
+        if (result.internalBit09)
+            return prepareShortPacket(memory, input, result);
+
+        result.status = MASSFirmwareEndpointServiceStatus::returnedWithoutUpdate;
+        return result;
+    }
+
+private:
+    static constexpr std::uint8_t add(std::uint8_t base,
+                                      unsigned offset) noexcept {
+        return static_cast<std::uint8_t>(static_cast<unsigned>(base) + offset);
+    }
+
+    static constexpr std::uint8_t rotateLeft(std::uint8_t value) noexcept {
+        return static_cast<std::uint8_t>(
+            (static_cast<unsigned>(value) << 1u) | (value >> 7u));
+    }
+
+    static constexpr std::uint8_t swapNibbles(std::uint8_t value) noexcept {
+        return static_cast<std::uint8_t>(
+            (static_cast<unsigned>(value) << 4u) | (value >> 4u));
+    }
+
+    static constexpr std::uint8_t rotateRight(std::uint8_t value) noexcept {
+        return static_cast<std::uint8_t>(
+            (value >> 1u) | (static_cast<unsigned>(value) << 7u));
+    }
+
+    static MASSFirmwareEndpointServiceResult prepareShortPacket(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointServiceInput& input,
+        MASSFirmwareEndpointServiceResult result) noexcept {
+        // 0x0A9D..0x0AAC: clear bit 09, SWAP/RR F0 to R4, derive R3,
+        // mask direct byte 04, then set R2=0.
+        result.internalBit09 = false;
+        result.r4 = rotateRight(swapNibbles(result.f0));
+        result.r3 = static_cast<std::uint8_t>(result.r4 & 0xf8u);
+        result.directByte04 = static_cast<std::uint8_t>(
+            result.directByte04 & 0x07u);
+        result.r2 = 0;
+        return preparePacketOrDirect(memory, input, result, false);
+    }
+
+    static MASSFirmwareEndpointServiceResult executeExtended(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointServiceInput& input,
+        MASSFirmwareEndpointServiceResult result) noexcept {
+        result.usedExtendedSlotPath = true;
+        const auto selector = static_cast<std::uint8_t>(
+            memory.read(input.page, add(input.slotBase, 2u)) & 0x03u);
+        // 0x0AF9..0x0AFF: SWAP A; RR A; ADD #0x35 gives 0x35,3D,45,4D.
+        const auto lookupOffset = static_cast<std::uint8_t>(
+            0x35u + static_cast<unsigned>(selector << 3u));
+        result.directByte4A = memory.read(input.page, lookupOffset);
+        const auto byteAtLookupMinusOne = memory.read(
+            input.page, static_cast<std::uint8_t>(lookupOffset - 1u));
+        const auto pageFB = memory.read(input.page, 0xfbu);
+
+        // 0x0B05/0x0B0A test bit 7 of the two values; either sets internal 09.
+        if ((byteAtLookupMinusOne & 0x80u) != 0u || (pageFB & 0x80u) != 0u)
+            result.internalBit09 = true;
+
+        if (!result.internalBit09) {
+            // 0x0B11 -> 0x0BD4 when E7 is clear and bit 09 is not set.
+            if ((result.directByte4A & 0x80u) == 0u) {
+                memory.write(input.page, input.slotIdentifierByteOffset, 0x0fu);
+                result.status = input.internalBit0A
+                    ? MASSFirmwareEndpointServiceStatus::page80PostServiceRelease
+                    : MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
+            } else {
+                result.status = MASSFirmwareEndpointServiceStatus::page80PostServiceMarker;
+            }
+            return result;
+        }
+
+        // 0x0B16..0x0B1F: read +4? no semantic label is assigned; these
+        // are three code-defined adjacent page bytes used to build R2/R3.
+        result.r4 = result.f0;
+        result.r3 = memory.read(
+            input.page, static_cast<std::uint8_t>(lookupOffset - 2u));
+        auto highNibble = static_cast<std::uint8_t>(
+            memory.read(input.page, static_cast<std::uint8_t>(lookupOffset - 3u)) & 0xf0u);
+
+        // 0x0B22..0x0B25 is XCHD A,@R1 where R1=0x03, then SWAP A.
+        const auto directLowNibble = static_cast<std::uint8_t>(
+            result.directByte03 & 0x0fu);
+        const auto recordLowNibble = static_cast<std::uint8_t>(
+            highNibble & 0x0fu);
+        result.directByte03 = static_cast<std::uint8_t>(
+            (result.directByte03 & 0xf0u) | recordLowNibble);
+        highNibble = static_cast<std::uint8_t>(
+            (highNibble & 0xf0u) | directLowNibble);
+        result.r2 = swapNibbles(highNibble);
+        result.r3 = static_cast<std::uint8_t>(
+            swapNibbles(result.r3) & 0x0fu);
+
+        // 0x0B2B..0x0B3E: two MUL AB operations and carry propagation.
+        const auto product0 = static_cast<std::uint16_t>(
+            static_cast<unsigned>(result.r4) * result.r2);
+        result.r2 = static_cast<std::uint8_t>(product0 & 0xe0u);
+        const auto product0High = static_cast<std::uint8_t>(product0 >> 8u);
+        const auto product1 = static_cast<std::uint16_t>(
+            static_cast<unsigned>(result.r4) * result.r3);
+        const auto sumLow = static_cast<unsigned>(
+            static_cast<std::uint8_t>(product1)) + product0High;
+        result.r3 = static_cast<std::uint8_t>(sumLow);
+        result.r4 = static_cast<std::uint8_t>(
+            static_cast<std::uint8_t>(product1 >> 8u) + (sumLow > 0xffu ? 1u : 0u));
+        return preparePacketOrDirect(memory, input, result, true);
+    }
+
+    static MASSFirmwareEndpointServiceResult preparePacketOrDirect(
+        MASSFirmwareXDataPageMemory& memory,
+        const MASSFirmwareEndpointServiceInput& input,
+        MASSFirmwareEndpointServiceResult result,
+        bool extended) noexcept {
+        // 0x0B3F reads status byte +0; bit 2 chooses the direct 0x0B5C path.
+        const auto slotStatus = memory.read(input.page, input.slotBase);
+        if ((slotStatus & 0x04u) != 0u) {
+            result.status = MASSFirmwareEndpointServiceStatus::page80DirectReadModifyWrite;
+            result.page80DirectPath = true;
+            result.packetReady = false;
+            return result;
+        }
+
+        // 0x0B45..0x0B53 builds the 0x0DB7 tuple. R4 low three bits are
+        // retained; internal bit 0D sets R4.7 before the mailbox write.
+        result.r5 = input.ram2B;
+        result.r4 = static_cast<std::uint8_t>(
+            (result.r4 & 0x07u) | (input.internalBit0D ? 0x80u : 0u));
+        result.packet = MASS0DB7PacketBuilder::build(
+            result.r5, result.r2, result.r3, result.r4);
+        result.packetReady = true;
+        result.status = extended
+            ? MASSFirmwareEndpointServiceStatus::page80ExtendedSlotPacketReady
+            : MASSFirmwareEndpointServiceStatus::page80PacketReady;
+        return result;
+    }
+};
+
+} // namespace technox

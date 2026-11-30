@@ -916,6 +916,9 @@ struct MASS1848Result {
     bool carryOut = false;
     bool overflow = false; // PSW.2 (bit address 0xD2) after ADD A,R2
     bool saturated = false;
+    // B after the final MUL AB / XCH A,F0 pair. Callers such as 0x0A57
+    // retain this byte for a following multiply; dropping it loses state.
+    std::uint8_t bRegister = 0;
 };
 
 // Instruction-level model of IC4 subroutine 0x1848. 0xE7 is ACC.7 and is
@@ -968,8 +971,8 @@ public:
 
         if (overflow)
             return {static_cast<std::uint8_t>(carry ? 0x81 : 0x7f),
-                    carry, true, true};
-        return {raw, carry, false, false};
+                    carry, true, true, bRegister};
+        return {raw, carry, false, false, bRegister};
     }
 
 private:
