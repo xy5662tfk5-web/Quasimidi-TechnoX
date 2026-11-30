@@ -61,6 +61,29 @@ public:
         ++ff10WriteCount;
     }
 
+    bool readExternalSoundMemory(
+        const technox::TechnoX8032Machine::SoundHostBusContext& context,
+        std::uint16_t address,
+        std::uint8_t& value) noexcept override {
+        if (address != externalMemoryOverrideAddress)
+            return false;
+        externalMemoryReadContext = context;
+        externalMemoryReadAddress = address;
+        value = externalMemoryReadValue;
+        ++externalMemoryReadCount;
+        return true;
+    }
+
+    void writeExternalSoundMemory(
+        const technox::TechnoX8032Machine::SoundHostBusContext& context,
+        std::uint16_t address,
+        std::uint8_t value) noexcept override {
+        externalMemoryWriteContext = context;
+        externalMemoryWriteAddress = address;
+        externalMemoryWriteValue = value;
+        ++externalMemoryWriteCount;
+    }
+
     std::array<std::uint8_t, 4> readValues{{0xa0u, 0xb1u, 0xc2u, 0xd3u}};
     std::array<technox::TechnoX8032Machine::SoundHostBusContext, 4> readContexts{};
     std::array<std::size_t, 4> readCounts{};
@@ -72,6 +95,15 @@ public:
     std::uint8_t ff10WriteValue = 0;
     technox::TechnoX8032Machine::SoundHostBusContext ff10ReadContext{};
     technox::TechnoX8032Machine::SoundHostBusContext ff10WriteContext{};
+    std::uint16_t externalMemoryOverrideAddress = 0xc123u;
+    std::uint8_t externalMemoryReadValue = 0xa5u;
+    std::size_t externalMemoryReadCount = 0;
+    std::size_t externalMemoryWriteCount = 0;
+    std::uint16_t externalMemoryReadAddress = 0;
+    std::uint16_t externalMemoryWriteAddress = 0;
+    std::uint8_t externalMemoryWriteValue = 0;
+    technox::TechnoX8032Machine::SoundHostBusContext externalMemoryReadContext{};
+    technox::TechnoX8032Machine::SoundHostBusContext externalMemoryWriteContext{};
 };
 
 class FX1CatalogProbeBackend final : public technox::IMASSVoiceBackend {
@@ -376,6 +408,23 @@ int main(int argc, char** argv) {
     assert(peripheral.ff10ReadContext.soundBusMode == 0x02u);
     assert(peripheralMachine->ff10ReadAt(1).soundBusMode == 0x02u);
     assert(peripheralMachine->ff10ReadAt(1).responseFromPeripheral);
+
+    // The C000-FFFF resource window is still mirrored into local XDATA, while
+    // a connected peripheral can observe writes and optionally supply reads.
+    peripheralMachine->writeExternal(0xc123u, 0x76u);
+    assert(peripheral.externalMemoryWriteCount == 1u);
+    assert(peripheral.externalMemoryWriteAddress == 0xc123u);
+    assert(peripheral.externalMemoryWriteValue == 0x76u);
+    assert(peripheral.externalMemoryWriteContext.soundBusMode == 0x02u);
+    assert(peripheralMachine->xdataByteForTesting(0xc123u) == 0x76u);
+    assert(peripheralMachine->soundMemoryWriteTraceAt(0).deliveredToPeripheral);
+    const auto resourceByte = peripheralMachine->readExternal(0xc123u);
+    assert(resourceByte == 0xa5u);
+    assert(peripheral.externalMemoryReadCount == 1u);
+    assert(peripheral.externalMemoryReadAddress == 0xc123u);
+    assert(peripheral.externalMemoryReadContext.soundBusMode == 0x02u);
+    assert(peripheralMachine->soundMemoryReadTraceAt(0).responseFromPeripheral);
+    assert(peripheralMachine->soundMemoryReadTraceAt(0).value == 0xa5u);
 
     machine.writeExternal(0x8000u, 0x11u);
     // Re-selecting the same device index returns the independently supplied response.
