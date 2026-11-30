@@ -1360,6 +1360,58 @@ void testOriginalVoiceProgramRuntime(
     assert(runtime.queuedBatchCount(4) == 0u);
     assert(!runtime.peekQueuedBatch(4, queuedBatch));
 
+    // Capacity failure must leave both the command cursor and the whole
+    // queue unchanged. A two-packet batch is rejected with only one slot free.
+    std::size_t overflowCommandIndex = stagedResource->stream.commands.size();
+    for (std::size_t i = 0; i < stagedResource->stream.commands.size(); ++i) {
+        const auto candidate = MASSFirmwareResourceCommandPlanner::plan(
+            stagedResource->stream.commands[i], packetState);
+        if (candidate.ready() && candidate.packetCount != 0u) {
+            overflowCommandIndex = i;
+            break;
+        }
+    }
+    assert(overflowCommandIndex < stagedResource->stream.commands.size());
+    runtime.rewindCommandStream(4, false);
+    for (std::size_t i = 0; i < overflowCommandIndex; ++i)
+        assert(runtime.advanceCommand(4, false));
+
+    MASSFirmwarePacketPlan seedBatch{};
+    seedBatch.status = MASSFirmwarePacketPlanStatus::ready;
+    seedBatch.packetCount = 1u;
+    seedBatch.packets[0].bytes = {{0xa1u, 0xb2u, 0xc3u, 0xd4u}};
+    for (std::size_t i = 0; i < MASSOriginalVoiceProgramRuntime::kMaximumQueuedPackets - 1u; ++i)
+        assert(runtime.enqueuePacketBatch(4, seedBatch));
+    assert(runtime.queuedPacketCount(4) ==
+           MASSOriginalVoiceProgramRuntime::kMaximumQueuedPackets - 1u);
+
+    auto twoPacketBatch = seedBatch;
+    twoPacketBatch.packetCount = 2u;
+    assert(!runtime.enqueuePacketBatch(4, twoPacketBatch));
+    assert(runtime.queuedPacketCount(4) ==
+           MASSOriginalVoiceProgramRuntime::kMaximumQueuedPackets - 1u);
+
+    assert(runtime.enqueuePacketBatch(4, seedBatch));
+    assert(runtime.queuedPacketCount(4) ==
+           MASSOriginalVoiceProgramRuntime::kMaximumQueuedPackets);
+    const auto cursorAtFullQueue = runtime.commandCursor(4, false);
+    MASSFirmwarePacketPlan blockedByCapacity{};
+    assert(!runtime.stageNextCommand(
+        4, false, packetState, blockedByCapacity));
+    assert(runtime.commandCursor(4, false) == cursorAtFullQueue);
+    assert(runtime.queuedPacketCount(4) ==
+           MASSOriginalVoiceProgramRuntime::kMaximumQueuedPackets);
+    while (runtime.consumeQueuedBatch(4)) {}
+    assert(runtime.queuedPacketCount(4) == 0u);
+    assert(runtime.queuedBatchCount(4) == 0u);
+
+    MASSFirmwarePacketPlan retriedAfterDrain{};
+    assert(runtime.stageNextCommand(
+        4, false, packetState, retriedAfterDrain));
+    assert(runtime.commandCursor(4, false) == cursorAtFullQueue + 1u);
+    assert(runtime.queuedPacketCount(4) == retriedAfterDrain.packetCount);
+    while (runtime.consumeQueuedBatch(4)) {}
+
     // A pitch command still requiring its IC4 interpolation snapshot is not
     // consumed or enqueued by the transport handoff.
     bool foundDeferredPitch = false;
