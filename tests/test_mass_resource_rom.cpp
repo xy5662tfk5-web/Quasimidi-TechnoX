@@ -1374,6 +1374,11 @@ void testOriginalVoiceProgramRuntime(
             assert(pitchPreview.status ==
                    MASS1C61PitchExecutionStatus::requiresInterpolationControlSnapshot);
             assert(runtime.commandCursor(4, false) == pitchCommandIndex);
+            const auto deferredPitch = runtime.planNextPitchCommand(
+                4, false, pitchFirmwareROM, incompletePitchSnapshot);
+            assert(deferredPitch.status ==
+                   MASS1C61PitchExecutionStatus::requiresInterpolationControlSnapshot);
+            assert(runtime.commandCursor(4, false) == pitchCommandIndex);
             const auto livePitch = runtime.planNextPitchCommand(
                 4, false, pitchFirmwareROM, pitchSnapshot);
             assert(livePitch.ready());
