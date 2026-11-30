@@ -42,11 +42,29 @@ QuasimidiTechnoXAudioProcessor::QuasimidiTechnoXAudioProcessor()
     for (std::size_t part = 0; part < partMidiChannels.size(); ++part)
         partMidiChannels[part].store(static_cast<int>(part + 1), std::memory_order_relaxed);
 
+    int sysexGzipSize = 0;
     int midiSize = 0;
     int catalogSize = 0;
     int resourceRomSize = 0;
-    if (const auto* midiData = BinaryData::getNamedResource("TECHNOX_MID", midiSize))
-        performanceBank.loadFromMidi(midiData, midiSize);
+    bool performanceBankLoaded = false;
+    if (const auto* compressedData = BinaryData::getNamedResource(
+            "technox_3140_factory_performances_syx_gz", sysexGzipSize)) {
+        juce::MemoryInputStream compressedInput(
+            compressedData, static_cast<std::size_t>(sysexGzipSize), false);
+        juce::GZIPDecompressorInputStream decompressor(
+            &compressedInput, false, juce::GZIPDecompressorInputStream::gzipFormat);
+        juce::MemoryOutputStream rawSysEx;
+        rawSysEx.writeFromInputStream(decompressor, -1);
+        if (rawSysEx.getDataSize() > 0) {
+            performanceBankLoaded = performanceBank.loadFromSysEx(
+                rawSysEx.getData(), static_cast<std::size_t>(rawSysEx.getDataSize()));
+        }
+    }
+    // Retain the MIDI wrapper as a compatibility fallback.
+    if (!performanceBankLoaded) {
+        if (const auto* midiData = BinaryData::getNamedResource("TECHNOX_MID", midiSize))
+            performanceBankLoaded = performanceBank.loadFromMidi(midiData, midiSize);
+    }
     if (const auto* catalogData = BinaryData::getNamedResource("technox_ins_json", catalogSize))
         soundCatalog.loadFromJson(catalogData, catalogSize);
     const auto* resourceData = BinaryData::getNamedResource(
@@ -457,9 +475,11 @@ void QuasimidiTechnoXAudioProcessor::initialisePartStates()
         if (performance == nullptr)
             continue;
         for (std::size_t partIndex = 0; partIndex < 4; ++partIndex) {
-            const auto model = performance->makePartEditModel(partIndex);
+            const auto* model = performance->partModel(partIndex);
+            if (model == nullptr || !model->isLoaded())
+                continue;
             for (std::size_t parameter = 0; parameter < 24; ++parameter) {
-                const int value = model.rawValue(parameter);
+                const int value = model->rawValue(parameter);
                 if (value >= 0)
                     partValues[performanceIndex][partIndex][parameter].store(value, std::memory_order_relaxed);
             }
@@ -558,7 +578,7 @@ void QuasimidiTechnoXAudioProcessor::syncCurrentPerformanceToEngine() noexcept
             const int value = getPartParameterRaw(performanceIndex, slot,
                 static_cast<technox::PartParameter>(parameter));
             if (value >= 0)
-                massEngine.setPartParameter(12 + slot,
+                massEngine.setPartParameterRaw(12 + slot,
                     static_cast<technox::PartParameter>(parameter), value);
         }
     }

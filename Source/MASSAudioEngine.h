@@ -46,6 +46,18 @@ public:
         return true;
     }
 
+    // Lossless import path for captured 7-bit SysEx values. The editor-facing
+    // setter above keeps enforcing the manual range; this one retains source bytes.
+    bool setRaw7Bit(int partIndex, PartParameter parameter, int rawValue) noexcept {
+        const auto parameterIndex = static_cast<std::size_t>(parameter);
+        if (partIndex < 0 || partIndex >= static_cast<int>(kPartCount) ||
+            parameterIndex >= kParameterCount || rawValue < 0 || rawValue > 127)
+            return false;
+        values_[static_cast<std::size_t>(partIndex)][parameterIndex]
+            .store(rawValue, std::memory_order_release);
+        return true;
+    }
+
     int get(int partIndex, PartParameter parameter) const noexcept {
         const auto parameterIndex = static_cast<std::size_t>(parameter);
         if (partIndex < 0 || partIndex >= static_cast<int>(kPartCount) ||
@@ -819,6 +831,34 @@ public:
         }
         if (parameter == PartParameter::holdPedal && partIndex >= 0 &&
             partIndex < static_cast<int>(MASSPartParameterStore::kPartCount)) {
+            const bool pedalDown = sustainControllerDown_[static_cast<std::size_t>(partIndex)]
+                .load(std::memory_order_acquire);
+            setSustainPedal(partIndex, pedalDown);
+        }
+        return true;
+    }
+
+    // Raw import of one 7-bit value from a captured Performance Part frame.
+    // Runtime side effects remain identical to the documented setter.
+    bool setPartParameterRaw(int partIndex, PartParameter parameter, int rawValue) noexcept {
+        if (!partParameters_.setRaw7Bit(partIndex, parameter, rawValue))
+            return false;
+        if (parameter == PartParameter::trackMode &&
+            partIndex >= 0 && partIndex < static_cast<int>(MASSPartParameterStore::kPartCount)) {
+            clearMonoKeys(partIndex);
+        }
+        if (parameter == PartParameter::trackMode && rawValue == 0 &&
+            partIndex >= 0 && partIndex < static_cast<int>(MASSPartParameterStore::kPartCount)) {
+            const auto& slots = voices_.voices();
+            for (std::size_t i = 0; i < slots.size(); ++i) {
+                if (slots[i].active && slots[i].part == static_cast<std::uint8_t>(partIndex)) {
+                    backend_->resetVoice(static_cast<int>(i), slots[i]);
+                    voices_.finishRelease(i);
+                }
+            }
+        }
+        if (parameter == PartParameter::holdPedal &&
+            partIndex >= 0 && partIndex < static_cast<int>(MASSPartParameterStore::kPartCount)) {
             const bool pedalDown = sustainControllerDown_[static_cast<std::size_t>(partIndex)]
                 .load(std::memory_order_acquire);
             setSustainPedal(partIndex, pedalDown);

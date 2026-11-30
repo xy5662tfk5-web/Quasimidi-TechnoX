@@ -13,113 +13,173 @@
 namespace technox {
 struct OpaqueSysExBlock {
     std::uint8_t blockSelector = 0;
-    std::vector<std::uint8_t> completeMessage; // original F0...F7 bytes
+    std::vector<std::uint8_t> completeMessage; // Original F0...F7 bytes, including unknown fields.
 };
+
 struct Performance {
     std::uint8_t sourceIndex = 0;
     std::string name;
     OpaqueSysExBlock nameBlock;
     OpaqueSysExBlock commonBlock;
     std::array<OpaqueSysExBlock, 4> parts;
+    // Typed, lossless views of stored Parts 13..16; opaque frames remain authoritative.
+    std::array<PartEditModel, 4> partModels{};
 
     PartEditModel makePartEditModel(std::size_t partIndex) const {
-        if (partIndex >= parts.size()) return {};
-        return PartEditModel(parts[partIndex].completeMessage);
+        return partIndex < partModels.size() ? partModels[partIndex] : PartEditModel{};
+    }
+    const PartEditModel* partModel(std::size_t partIndex) const noexcept {
+        return partIndex < partModels.size() ? &partModels[partIndex] : nullptr;
     }
 };
 
-// Parses the embedded Standard MIDI File and retains complete original SysEx frames.
-// Unknown payload bytes are deliberately opaque and lossless.
 class PerformanceBank {
 public:
     static constexpr std::size_t kExpectedPerformances = 50;
+    static constexpr std::size_t kFramesPerPerformance = 6;
+    static constexpr std::size_t kExpectedFrames = kExpectedPerformances * kFramesPerPerformance;
 
+    // Direct import of concatenated F0...F7 messages. Payload bytes are not rewritten.
+    bool loadFromSysEx(const void* sysexBytes, std::size_t byteCount) {
+        if (sysexBytes == nullptr || byteCount == 0)
+            return false;
+        const auto* bytes = static_cast<const std::uint8_t*>(sysexBytes);
+        std::vector<std::vector<std::uint8_t>> frames;
+        frames.reserve(kExpectedFrames);
+        std::size_t cursor = 0;
+        while (cursor < byteCount) {
+            if (bytes[cursor] != 0xf0u)
+                return false;
+            const auto frameStart = cursor++;
+            while (cursor < byteCount && bytes[cursor] != 0xf7u) {
+                if ((bytes[cursor] & 0x80u) != 0u)
+                    return false;
+                ++cursor;
+            }
+            if (cursor >= byteCount)
+                return false;
+            frames.emplace_back(bytes + frameStart, bytes + cursor + 1u);
+            ++cursor;
+            if (frames.size() > kExpectedFrames)
+                return false;
+        }
+        return loadFromFrames(std::move(frames));
+    }
+
+    // Compatibility loader; both paths use the same strict frame validator.
     bool loadFromMidi(const void* midiBytes, int byteCount) {
-        if (midiBytes == nullptr || byteCount <= 0) return false;
-        juce::MemoryInputStream input(midiBytes, static_cast<size_t>(byteCount), false);
+        if (midiBytes == nullptr || byteCount <= 0)
+            return false;
+        juce::MemoryInputStream input(midiBytes, static_cast<std::size_t>(byteCount), false);
         juce::MidiFile midi;
-        if (!midi.readFrom(input, false)) return false;
+        if (!midi.readFrom(input, false))
+            return false;
 
         std::vector<std::vector<std::uint8_t>> frames;
         for (int trackIndex = 0; trackIndex < midi.getNumTracks(); ++trackIndex) {
             const auto* track = midi.getTrack(trackIndex);
-            if (track == nullptr) continue;
+            if (track == nullptr)
+                continue;
             for (int eventIndex = 0; eventIndex < track->getNumEvents(); ++eventIndex) {
                 const auto* event = track->getEventPointer(eventIndex);
-                if (event == nullptr || !event->message.isSysEx()) continue;
-                const auto& message = event->message;
-                const auto* payload = message.getSysExData();
-                const int payloadSize = message.getSysExDataSize();
-                if (payload == nullptr || payloadSize < 0) return false;
-
+                if (event == nullptr || !event->message.isSysEx())
+                    continue;
+                const auto* payload = event->message.getSysExData();
+                const int payloadSize = event->message.getSysExDataSize();
+                if (payload == nullptr || payloadSize < 0)
+                    return false;
                 std::vector<std::uint8_t> raw;
-                raw.reserve(static_cast<std::size_t>(payloadSize) + 2);
-                raw.push_back(0xF0);
+                raw.reserve(static_cast<std::size_t>(payloadSize) + 2u);
+                raw.push_back(0xf0u);
                 raw.insert(raw.end(), payload, payload + payloadSize);
-                raw.push_back(0xF7);
+                raw.push_back(0xf7u);
                 frames.push_back(std::move(raw));
             }
         }
+        return loadFromFrames(std::move(frames));
+    }
 
-        if (frames.size() != kExpectedPerformances * 6) return false;
+    std::size_t count() const noexcept { return records_.size(); }
+    std::size_t selectedIndex() const noexcept {
+        return selected_.load(std::memory_order_acquire);
+    }
+    const Performance* current() const noexcept {
+        const auto index = selectedIndex();
+        return index < records_.size() ? &records_[index] : nullptr;
+    }
+    const Performance* at(std::size_t index) const noexcept {
+        return index < records_.size() ? &records_[index] : nullptr;
+    }
+    bool select(std::size_t index) noexcept {
+        if (index >= records_.size())
+            return false;
+        selected_.store(index, std::memory_order_release);
+        return true;
+    }
+    bool selectSourceIndex(std::uint8_t sourceIndex) noexcept {
+        for (std::size_t index = 0; index < records_.size(); ++index) {
+            if (records_[index].sourceIndex == sourceIndex)
+                return select(index);
+        }
+        return false;
+    }
+
+private:
+    bool loadFromFrames(std::vector<std::vector<std::uint8_t>> frames) {
+        if (frames.size() != kExpectedFrames)
+            return false;
         std::vector<Performance> parsed;
         parsed.reserve(kExpectedPerformances);
-        constexpr std::array<std::uint8_t, 5> header{{0xF0, 0x3F, 0x00, 0x22, 0x44}};
+        constexpr std::array<std::uint8_t, 5> header{{0xf0, 0x3f, 0x00, 0x22, 0x44}};
         constexpr std::array<std::uint8_t, 6> types{{0x05, 0x00, 0x01, 0x02, 0x03, 0x04}};
         constexpr std::array<std::size_t, 6> sizes{{17, 74, 33, 33, 33, 33}};
 
         for (std::size_t record = 0; record < kExpectedPerformances; ++record) {
-            const auto base = record * 6;
+            const auto base = record * kFramesPerPerformance;
             const auto& nameFrame = frames[base];
-            if (nameFrame.size() != sizes[0]) return false;
+            if (nameFrame.size() != sizes[0])
+                return false;
             const auto sourceIndex = nameFrame[5];
-            for (std::size_t block = 0; block < 6; ++block) {
-                const auto& frame = frames[base + block];
-                if (frame.size() != sizes[block] || frame.back() != 0xF7) return false;
-                if (!std::equal(header.begin(), header.end(), frame.begin())) return false;
-                if (frame[5] != sourceIndex || frame[6] != types[block]) return false;
-                for (std::size_t i = 1; i + 1 < frame.size(); ++i)
-                    if (frame[i] > 0x7F) return false;
-            }
-            if (sourceIndex != static_cast<std::uint8_t>(record + 5)) return false;
+            if (sourceIndex != static_cast<std::uint8_t>(record + 5u))
+                return false;
 
-            Performance p;
-            p.sourceIndex = sourceIndex;
-            p.name.assign(nameFrame.begin() + 8, nameFrame.begin() + 16);
-            while (!p.name.empty() && (p.name.back() == ' ' || p.name.back() == '\0'))
-                p.name.pop_back();
-            p.nameBlock = {types[0], nameFrame};
-            p.commonBlock = {types[1], frames[base + 1]};
-            for (std::size_t part = 0; part < 4; ++part)
-                p.parts[part] = {types[part + 2], frames[base + part + 2]};
-            parsed.push_back(std::move(p));
+            for (std::size_t block = 0; block < kFramesPerPerformance; ++block) {
+                const auto& frame = frames[base + block];
+                if (frame.size() != sizes[block] || frame.back() != 0xf7u ||
+                    !std::equal(header.begin(), header.end(), frame.begin()) ||
+                    frame[5] != sourceIndex || frame[6] != types[block])
+                    return false;
+                for (std::size_t byte = 1; byte + 1u < frame.size(); ++byte)
+                    if (frame[byte] > 0x7fu)
+                        return false;
+            }
+
+            Performance performance;
+            performance.sourceIndex = sourceIndex;
+            performance.name.assign(nameFrame.begin() + 8, nameFrame.begin() + 16);
+            while (!performance.name.empty() &&
+                   (performance.name.back() == ' ' || performance.name.back() == '\0'))
+                performance.name.pop_back();
+            performance.nameBlock = {types[0], nameFrame};
+            performance.commonBlock = {types[1], frames[base + 1u]};
+
+            for (std::size_t part = 0; part < performance.parts.size(); ++part) {
+                performance.parts[part] = {types[part + 2u], frames[base + part + 2u]};
+                if (!performance.partModels[part].load(performance.parts[part].completeMessage))
+                    return false;
+                if (performance.partModels[part].sourcePerformanceIndex() != sourceIndex ||
+                    performance.partModels[part].partNumber() != 13u + part)
+                    return false;
+            }
+            parsed.push_back(std::move(performance));
         }
+
+        // Replace state only after every frame and every typed Part has passed.
         records_ = std::move(parsed);
         selected_.store(0, std::memory_order_release);
         return true;
     }
 
-    std::size_t count() const noexcept { return records_.size(); }
-    std::size_t selectedIndex() const noexcept { return selected_.load(std::memory_order_acquire); }
-    const Performance* current() const noexcept {
-        const auto index = selectedIndex();
-        return index < records_.size() ? &records_[index] : nullptr;
-    }
-    const Performance* at(std::size_t i) const noexcept {
-        return i < records_.size() ? &records_[i] : nullptr;
-    }
-    bool select(std::size_t i) noexcept {
-        if (i >= records_.size()) return false;
-        selected_.store(i, std::memory_order_release);
-        return true;
-    }
-    bool selectSourceIndex(std::uint8_t id) noexcept {
-        for (std::size_t i = 0; i < records_.size(); ++i)
-            if (records_[i].sourceIndex == id) return select(i);
-        return false;
-    }
-
-private:
     std::vector<Performance> records_;
     std::atomic<std::size_t> selected_{0};
 };

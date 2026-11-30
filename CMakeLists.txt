@@ -24,6 +24,7 @@ juce_add_binary_data(TechnoXAssets
         data/technox_ins.json
         technox_IC51_nm27c010_v105.bin
         technox_IC4_mx27c1000_v105.bin
+        technox_3140_factory_performances.syx.gz
 )
 
 juce_add_plugin(QuasimidiTechnoX
@@ -316,5 +317,25 @@ if (BUILD_TESTING)
     add_test(NAME technox_dream_94b_inspector_tests
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dream_94b_inspector.py"
+    )
+endif()
+
+# Factory SysEx import, 50 typed Performances, and IC51 program/voice binding.
+if (BUILD_TESTING)
+    add_executable(technox_performance_bank_tests
+        tests/test_performance_bank.cpp
+    )
+    juce_generate_juce_header(technox_performance_bank_tests)
+    target_compile_features(technox_performance_bank_tests PRIVATE cxx_std_17)
+    target_compile_options(technox_performance_bank_tests PRIVATE -UNDEBUG)
+    target_link_libraries(technox_performance_bank_tests PRIVATE
+        juce::juce_audio_basics
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME technox_performance_bank_tests
+        COMMAND technox_performance_bank_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/technox_3140_factory_performances.syx.gz"
+            "${CMAKE_CURRENT_SOURCE_DIR}/TECHNOX.MID"
+            "${CMAKE_CURRENT_SOURCE_DIR}/technox_IC51_nm27c010_v105.bin"
     )
 endif()

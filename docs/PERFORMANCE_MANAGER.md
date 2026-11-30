@@ -1,22 +1,35 @@
 # TechnoX Performance Manager
 
-## Current JUCE integration
+## Factory data source and direct SysEx import
 
-- TECHNOX.MID is embedded into the plugin binary as a JUCE BinaryData resource.
-- The processor parses the Standard MIDI File during construction and validates the observed 300 SysEx frames.
-- 50 programs are exposed through JUCE's program API, with the original source indexes 5..54 retained in each record.
-- The editor now has a Performance ComboBox populated from the 50 names; selecting an item updates the processor's selected Performance and LCD overlay.
-- The selected Performance index is stored/restored with the plugin state.
-- Complete SysEx messages are retained as opaque byte vectors, including F0 and F7.
+- `technox_3140_factory_performances.syx.gz` is a compressed, byte-exact copy of the factory RAM Performance dump `3140.syx`.
+- `PerformanceBank::loadFromSysEx()` accepts concatenated complete `F0...F7` messages directly. It validates all 300 frames before replacing the active bank.
+- The Standard MIDI File loader remains available as a compatibility fallback; both loaders converge on the same frame validator.
+- Every original message is retained byte-for-byte, including reserved/unknown bytes. The parser does not rewrite, normalize, or discard unknown payload fields.
 
-## Observed record structure
+## Typed Part models and runtime routing
 
-Each Performance has six messages: type 0x05 (name, 16 bytes), type 0x00 (common block, 73 bytes), then types 0x01..0x04 (four 32-byte Part blocks). The observed header is F0 3F 00 22 44. Source record indexes run from 5 through 54.
+- The 50 records contain six messages each: Name, Common, and four stored Part blocks 13–16.
+- Each `Performance` stores four parsed `PartEditModel` views alongside the original opaque SysEx frames.
+- All 200 Part blocks are checked against their source Performance index and Part number. Raw Bank/Program fields remain 7-bit values and are not inferred from the sound-name text.
+- Selecting a Performance seeds the processor's per-Performance Part state. During audio-thread synchronization, the four stored Parts are copied to runtime Part indices 12–15.
+- The engine's Note On path reads each Part's raw Bank/Program fields into `VoiceSlot`. `MASSOriginalVoiceProgramRuntime` then resolves that exact pair through the immutable IC51 `MASSResourceProgramCatalog`, retaining both transient firmware-flag variants.
+- The import-only `setPartParameterRaw()` preserves every captured 7-bit value, including Pitch Sensitivity 26 in 198 of the 200 stored Part blocks. The editor-facing setter continues to enforce the documented parameter range.
+
+## Record shape
+
+| Message type | Meaning | Complete frame size |
+|---|---|---:|
+| `0x05` | Performance name | 17 bytes |
+| `0x00` | Common block | 74 bytes |
+| `0x01`–`0x04` | Stored Parts 13–16 | 33 bytes each |
+
+The framing header is `F0 3F 00 22 44`. Source Performance indexes run from 5 through 54. Part payload bytes start at frame offset 8.
 
 ## Validation
 
-The Python parser tests now include a fixture test that rebuilds the 300 extracted frames from the 50 grouped records and checks byte-for-byte equality against the source file. GitHub Actions runs these tests before configuring and building the Intel macOS AU/VST3/Standalone targets.
+`technox_performance_bank_tests` loads the 3140 dump and verifies all 50 records, all 200 typed Part models, exact byte round-trip, the 76 distinct Bank/Program pairs, both IC51 firmware-flag resource variants for every Part, the path through `MASSAudioEngine` Note On into `MASSOriginalVoiceProgramRuntime`, the MIDI compatibility loader, and transactional rejection of malformed SysEx.
 
-## Limits
+## Evidence boundary
 
-This stage provides real file parsing and UI selection, not synthesis. Unknown parameter bytes are preserved but not interpreted. Selecting a Performance currently selects its stored data record; it does not yet map parameters to voices, produce sound, or transmit a hardware SysEx dump.
+This connects factory Performance settings and Part Bank/Program identity to the existing IC51 resource/command catalog and IC4-derived runtime infrastructure. It does **not** decode IC51 resources as PCM, identify waveform addresses, emulate the external DSP, or prove authentic factory audio. `MASSWaveformMemoryView` remains a separate immutable raw-byte interface for a future verified waveform dump and codec.
