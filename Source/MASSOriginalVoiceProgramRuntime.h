@@ -143,19 +143,56 @@ public:
         binding.commandCursors[firmwareFlag0ASet ? 1u : 0u] = 0;
     }
 
-    const MASSResourceCommand* nextCommand(
-        int voiceIndex, bool firmwareFlag0ASet) noexcept {
-        if (!validVoice(voiceIndex))
+    const MASSResourceCommand* peekNextCommand(
+        int voiceIndex, bool firmwareFlag0ASet) const noexcept {
+        const auto* binding = bindingForVoice(voiceIndex);
+        if (binding == nullptr || !binding->active)
             return nullptr;
         const auto variant = firmwareFlag0ASet ? 1u : 0u;
+        const auto* program = binding->variants[variant];
+        const auto cursor = binding->commandCursors[variant];
+        if (program == nullptr || cursor >= program->stream.commands.size())
+            return nullptr;
+        return &program->stream.commands[cursor];
+    }
+
+    const MASSResourceCommand* nextCommand(
+        int voiceIndex, bool firmwareFlag0ASet) noexcept {
+        const auto* command = peekNextCommand(voiceIndex, firmwareFlag0ASet);
+        if (command != nullptr)
+            (void) advanceCommand(voiceIndex, firmwareFlag0ASet);
+        return command;
+    }
+
+    // Plan the current immutable command without advancing its cursor.
+    // This is useful when the caller is collecting a missing firmware-boundary
+    // snapshot: a requires* result can be retried without rewinding the stream.
+    MASSFirmwarePacketPlan previewNextCommand(
+        int voiceIndex, bool firmwareFlag0ASet,
+        const MASSFirmwareCommandBoundaryState& state) const noexcept {
+        const auto* command = peekNextCommand(voiceIndex, firmwareFlag0ASet);
+        if (command == nullptr) {
+            MASSFirmwarePacketPlan exhausted{};
+            exhausted.status = MASSFirmwarePacketPlanStatus::commandStreamExhausted;
+            return exhausted;
+        }
+        return MASSFirmwareResourceCommandPlanner::plan(*command, state);
+    }
+
+    // Commit exactly one command after its preview has been handled. The
+    // caller owns this commit boundary because some command classes require
+    // additional IC4 state before they can be executed.
+    bool advanceCommand(int voiceIndex, bool firmwareFlag0ASet) noexcept {
+        if (!validVoice(voiceIndex))
+            return false;
         auto& binding = voices_[static_cast<std::size_t>(voiceIndex)];
+        const auto variant = firmwareFlag0ASet ? 1u : 0u;
         const auto* program = binding.active ? binding.variants[variant] : nullptr;
-        if (program == nullptr)
-            return nullptr;
-        auto& cursor = binding.commandCursors[variant];
-        if (cursor >= program->stream.commands.size())
-            return nullptr;
-        return &program->stream.commands[cursor++];
+        if (program == nullptr ||
+            binding.commandCursors[variant] >= program->stream.commands.size())
+            return false;
+        ++binding.commandCursors[variant];
+        return true;
     }
 
     // Consume one immutable IC51 command and route its already-decoded kind
