@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -280,18 +281,18 @@ int main(int argc, char** argv) {
     // A connected peripheral receives the real IC4 host-port byte cycles and
     // supplies read responses through the same MOVX aperture. The mock only
     // verifies the bridge contract; it does not model any DSP register map.
-    TechnoX8032Machine peripheralMachine;
-    peripheralMachine.reset();
+    auto peripheralMachine = std::make_unique<TechnoX8032Machine>();
+    peripheralMachine->reset();
     SoundHostPeripheralProbe peripheral;
-    peripheralMachine.setSoundHostPeripheral(&peripheral);
-    assert(peripheralMachine.soundHostPeripheral() == &peripheral);
-    peripheralMachine.setPortPins(0xa0u, 0x19u);
-    peripheralMachine.setPortPins(0xb0u, 0x29u);
-    peripheralMachine.writeInternal(0x8eu, 0x01u);
-    peripheralMachine.writeExternal(0x8000u, 0x2au);
-    peripheralMachine.writeExternal(0x8001u, 0x12u);
-    peripheralMachine.writeExternal(0x8002u, 0x34u);
-    peripheralMachine.writeExternal(0x8003u, 0x56u);
+    peripheralMachine->setSoundHostPeripheral(&peripheral);
+    assert(peripheralMachine->soundHostPeripheral() == &peripheral);
+    peripheralMachine->setPortPins(0xa0u, 0x19u);
+    peripheralMachine->setPortPins(0xb0u, 0x29u);
+    peripheralMachine->writeInternal(0x8eu, 0x01u);
+    peripheralMachine->writeExternal(0x8000u, 0x2au);
+    peripheralMachine->writeExternal(0x8001u, 0x12u);
+    peripheralMachine->writeExternal(0x8002u, 0x34u);
+    peripheralMachine->writeExternal(0x8003u, 0x56u);
     assert(peripheral.writeCount == 4u);
     constexpr std::array<std::uint8_t, 4> expectedPeripheralWrites{{
         0x2au, 0x12u, 0x34u, 0x56u
@@ -307,15 +308,15 @@ int main(int argc, char** argv) {
         assert(peripheral.writes[i].context.soundDeviceResetReleased);
     }
     for (std::uint8_t i = 0; i < 4u; ++i)
-        assert(peripheralMachine.readExternal(
+        assert(peripheralMachine->readExternal(
             static_cast<std::uint16_t>(0x8000u + i)) == peripheral.readValues[i]);
-    assert(peripheralMachine.soundHostReadCount() == 4u);
+    assert(peripheralMachine->soundHostReadCount() == 4u);
     for (std::size_t i = 0; i < 4u; ++i) {
         assert(peripheral.readCounts[i] == 1u);
         assert(peripheral.readContexts[i].deviceIndex == 0x2au);
         assert(peripheral.readContexts[i].port2 == 0x19u);
         assert(peripheral.readContexts[i].port3 == 0x29u);
-        const auto& event = peripheralMachine.soundHostReadAt(i);
+        const auto& event = peripheralMachine->soundHostReadAt(i);
         assert(event.registerIndex == i);
         assert(event.value == peripheral.readValues[i]);
         assert(event.responseFromPeripheral);
