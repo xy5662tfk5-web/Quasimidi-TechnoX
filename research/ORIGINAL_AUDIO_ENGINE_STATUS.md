@@ -448,3 +448,12 @@ Evidence boundary: RAM `0x36/0x37` have multiple firmware uses. The `0x1494` res
 - Contemporary memory evidence was strengthened: *Sound On Sound* (January 1995) announces a 6Mb sample ROM, and *The Mix* (April 1995) reports six-megabyte sample memory. These support an approximate 6 MB product-era specification, not an exact byte count or chip/lane layout. The 64 MB secondary listings remain unresolved and should not drive dump size assumptions.
 - Manual-control documentation now distinguishes the Part cutoff/resonance/EG fields as signed offsets from each sound's defaults, rather than absolute Hz/ms values. System velocity curves are named qualitatively; exact per-Part 0..14 curve tables are not published in the manual. No guessed DSP/filter/envelope formula was added.
 - The previous fully successful validation checkpoint is [CI #1859](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46288214983), which passed all unit tests and the Intel AU/VST3/Standalone build for commit `3ac249a`. The image-bound validation changes in later commits are being checked by [CI #1867](https://github.com/xy5662tfk5-web/Quasimidi-TechnoX/actions/runs/46289134472); do not mark that code revision validated until it completes.
+
+
+## Atomic IC4-to-backend packet handoff — 30 November 2026
+
+The four-byte IC4 host transaction is now delivered to the M.A.S.S. backend as a completed packet, while the existing per-register callbacks remain available. The machine accepts only a contiguous offset 0/1/2/3 sequence as a packet; the bridge preserves all four byte-level bus contexts; and the current SAM9407-oriented backend stores bounded raw copies without assigning device-specific register semantics.
+
+The real-ROM warm Note On test now compares all 549 machine-side packets against those received by the backend, including bytes, return PC, final machine cycle and all per-byte context fields. The test captures five event-specific packets followed by the 544-packet firmware-generated configuration sweep. This is software transport parity only: the external device identity, real ready response, sample-memory map and original DSP/audio interpretation remain unresolved.
+
+Implementation commits: a32c08b, c4d5e8d, f310d73, 4843dba, 329bb69, db96252. The live parity test is awaiting the current Intel CI run before it is marked validated.
