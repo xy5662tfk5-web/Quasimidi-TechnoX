@@ -262,7 +262,8 @@ def export_catalog(ic51_path, output_path, names_path=None, require_reference_id
                     "table_b_entry_count_distribution": counter_rows(table_b_counts),
                     "stream_status_flag_0a_clear": counter_rows(stream_clear),
                     "stream_status_flag_0a_set": counter_rows(stream_set),
-                    "startup_bulk_transfer_header": startup_bulk_transfer_header,\n                     "bank1_pointer_entries_48_49": bank1_pointer_entries_48_49},
+                    "startup_bulk_transfer_header": startup_bulk_transfer_header,
+                     "bank1_pointer_entries_48_49": bank1_pointer_entries_48_49},
         "pointer_banks": pointer_banks}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
